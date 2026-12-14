@@ -12,6 +12,7 @@ namespace AgyWindowsTray
         private readonly Targets targets;
         private readonly MinimizeMonitor monitor;
         private readonly Recovery recovery;
+        private readonly SettingsStore settings;
         private readonly EventWaitHandle stop;
         private readonly Control dispatcher = new Control();
         private readonly RegisteredWaitHandle hideWait;
@@ -24,11 +25,12 @@ namespace AgyWindowsTray
         private IntPtr mouseHook, keyHook, pressedClose;
         private bool interceptedF4, quitting;
 
-        internal Tray(Targets targets, MinimizeMonitor monitor, Recovery recovery, EventWaitHandle stop, EventWaitHandle hide)
+        internal Tray(Targets targets, MinimizeMonitor monitor, Recovery recovery, SettingsStore settings, EventWaitHandle stop, EventWaitHandle hide)
         {
             this.targets = targets;
             this.monitor = monitor;
             this.recovery = recovery;
+            this.settings = settings;
             this.stop = stop;
 
             if (!String.IsNullOrEmpty(targets.PrimaryImagePath))
@@ -47,11 +49,30 @@ namespace AgyWindowsTray
 
             var open = new ToolStripMenuItem(Program.Text("Open Antigravity", "打开 Antigravity"));
             open.Click += delegate { Restore(); };
+            var hideOnMinimizeItem = new ToolStripMenuItem(Program.Text("Hide to tray on minimize", "最小化时隐藏到托盘"))
+            {
+                CheckOnClick = true,
+                Checked = monitor.HideOnMinimize
+            };
+            hideOnMinimizeItem.Click += delegate {
+                bool enabled = hideOnMinimizeItem.Checked;
+                monitor.SetHideOnMinimize(enabled);
+                try { this.settings.Save(enabled); }
+                catch (IOException) { }
+                catch (UnauthorizedAccessException) { }
+            };
             var exitHelper = new ToolStripMenuItem(Program.Text("Exit tray helper", "退出托盘助手"));
             exitHelper.Click += delegate { ExitThread(); };
             var quitApp = new ToolStripMenuItem(Program.Text("Quit Antigravity", "退出 Antigravity"));
             quitApp.Click += delegate { QuitAntigravity(); };
-            menu.Items.AddRange(new ToolStripItem[] { open, new ToolStripSeparator(), exitHelper, quitApp });
+            menu.Items.AddRange(new ToolStripItem[] {
+                open,
+                new ToolStripSeparator(),
+                hideOnMinimizeItem,
+                new ToolStripSeparator(),
+                exitHelper,
+                quitApp
+            });
 
             var unused = dispatcher.Handle;
             mouseProc = OnMouse;

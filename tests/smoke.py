@@ -128,8 +128,8 @@ def test(package, fixture_path, test_root):
         wait_for(lambda: visible(hwnd) and iconic(hwnd) == minimized, "fixture placement")
         return process, hwnd
 
-    def launch_tray():
-        process = start([target, "--home", home, "--antigravity-exe", fixture_path])
+    def launch_tray(*extra_args):
+        process = start([target, "--home", home, "--antigravity-exe", fixture_path, *extra_args])
         hwnd = wait_for(lambda: window_for(process, TRAY_CAPTION), "tray message window")
         wait_for(lambda: tray_exists(hwnd), "real shell notification icon")
         return process, hwnd
@@ -252,8 +252,42 @@ def test(package, fixture_path, test_root):
         print("PASS process restart rejects a stale creation timestamp even with a matching marker", flush=True)
 
         assert show_window(hwnd, 9)
-        wait_for(lambda: not iconic(hwnd), "restore fixture for uninstall test")
-        helper, _ = launch_tray()
+        wait_for(lambda: not iconic(hwnd), "restore fixture for minimize toggle test")
+        helper, tray = launch_tray("--no-hide-on-minimize")
+        time.sleep(0.8)
+        assert show_window(hwnd, 6)
+        wait_for(lambda: visible(hwnd) and iconic(hwnd), "fixture minimized to taskbar")
+        time.sleep(1.2)
+        assert visible(hwnd) and iconic(hwnd) and not get_property(hwnd, MARKER)
+        assert not list(state.glob("recovery-*.json"))
+        assert show_window(hwnd, 9)
+        wait_for(lambda: visible(hwnd) and not iconic(hwnd), "restore fixture before close-to-tray check")
+        time.sleep(0.5)
+        assert start([target, "--hide-foreground", "--home", home]).wait(timeout=8) == 0
+        wait_for(lambda: not visible(hwnd), "close-to-tray still hides when minimize-to-tray is disabled")
+        assert get_property(hwnd, MARKER)
+        assert post(tray, 0x8001, 1, 0x202)
+        wait_for(lambda: visible(hwnd) and not iconic(hwnd), "tray click restores window hidden via --hide-foreground")
+        assert post(tray, 0x10, 0, 0)
+        assert helper.wait(timeout=7) == 0
+        print("PASS --no-hide-on-minimize keeps minimized windows on taskbar while preserving close-to-tray", flush=True)
+
+        state.mkdir(parents=True, exist_ok=True)
+        settings_file = state / "settings.json"
+        settings_file.write_text(json.dumps({"SchemaVersion": 1, "HideOnMinimize": False}), encoding="utf-8")
+        helper, tray = launch_tray()
+        time.sleep(0.8)
+        assert show_window(hwnd, 6)
+        wait_for(lambda: visible(hwnd) and iconic(hwnd), "fixture minimized under settings.json")
+        time.sleep(1.2)
+        assert visible(hwnd) and iconic(hwnd) and not get_property(hwnd, MARKER)
+        assert post(tray, 0x10, 0, 0)
+        assert helper.wait(timeout=7) == 0
+        assert show_window(hwnd, 9)
+        wait_for(lambda: visible(hwnd) and not iconic(hwnd), "restore fixture before --hide-on-minimize override test")
+        print("PASS persisted settings.json disables minimize-to-tray on startup", flush=True)
+
+        helper, _ = launch_tray("--hide-on-minimize")
         time.sleep(0.8)
         minimize(hwnd)
         manage(installed / "manage.ps1", "Uninstall")
@@ -261,7 +295,7 @@ def test(package, fixture_path, test_root):
         assert visible(hwnd) and not iconic(hwnd) and fixture.poll() is None
         assert not installed.exists() and not state.exists() and not get_property(hwnd, MARKER)
         assert sentinel.read_text(encoding="utf-8") == "Powertools sibling remains untouched"
-        print("PASS uninstall with a hidden window restores first and removes only owned state", flush=True)
+        print("PASS --hide-on-minimize override and uninstall restores window and removes owned state including settings.json", flush=True)
         failed = False
     finally:
         if target.exists():

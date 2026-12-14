@@ -25,6 +25,77 @@ namespace AgyWindowsTray
         [DataMember(IsRequired = true)] internal List<RecoveryEntry> Windows;
     }
 
+    [DataContract]
+    internal sealed class SettingsFile
+    {
+        [DataMember(IsRequired = true)] internal int SchemaVersion;
+        [DataMember(IsRequired = true)] internal bool HideOnMinimize;
+    }
+
+    internal sealed class SettingsStore
+    {
+        private const int MaximumBytes = 4096;
+        private readonly string directory;
+        private readonly string path;
+        private readonly DataContractJsonSerializer serializer = new DataContractJsonSerializer(typeof(SettingsFile));
+
+        internal SettingsStore(string home)
+        {
+            directory = Path.Combine(home, ".gemini", "antigravity", "plugin_data", Program.PluginId);
+            path = Path.Combine(directory, "settings.json");
+        }
+
+        internal SettingsFile Load()
+        {
+            CheckPaths();
+            if (File.Exists(path + ".tmp")) File.Delete(path + ".tmp");
+            if (!File.Exists(path)) return Default();
+            try
+            {
+                using (var file = File.OpenRead(path))
+                {
+                    if (file.Length > MaximumBytes) return Default();
+                    var content = (SettingsFile)serializer.ReadObject(file);
+                    if (content == null || content.SchemaVersion != 1) return Default();
+                    return content;
+                }
+            }
+            catch (SerializationException) { return Default(); }
+        }
+
+        internal void Save(bool hideOnMinimize)
+        {
+            CheckPaths();
+            Directory.CreateDirectory(directory);
+            CheckPaths();
+            string temp = path + ".tmp";
+            try
+            {
+                using (var file = new FileStream(temp, FileMode.CreateNew, FileAccess.Write, FileShare.None, 4096, FileOptions.WriteThrough))
+                {
+                    serializer.WriteObject(file, new SettingsFile { SchemaVersion = 1, HideOnMinimize = hideOnMinimize });
+                    if (file.Length > MaximumBytes) throw new IOException("Settings file is too large.");
+                    file.Flush(true);
+                }
+                if (File.Exists(path)) File.Replace(temp, path, null);
+                else File.Move(temp, path);
+            }
+            finally { File.Delete(temp); }
+        }
+
+        private void CheckPaths()
+        {
+            LocalPaths.CheckDirectoryChain(directory);
+            LocalPaths.CheckAttributes(path, false);
+            LocalPaths.CheckAttributes(path + ".tmp", false);
+        }
+
+        private static SettingsFile Default()
+        {
+            return new SettingsFile { SchemaVersion = 1, HideOnMinimize = true };
+        }
+    }
+
     internal sealed class Journal
     {
         internal const int MaximumEntries = 64;
@@ -277,7 +348,9 @@ namespace AgyWindowsTray
     {
         private readonly Targets targets;
         private readonly Recovery recovery;
+        private bool hideOnMinimize;
         private Dictionary<long, Observation> observations = new Dictionary<long, Observation>();
+        internal bool HideOnMinimize { get { return hideOnMinimize; } }
 
         private sealed class Observation
         {
@@ -286,10 +359,18 @@ namespace AgyWindowsTray
             internal Placement Placement;
         }
 
-        internal MinimizeMonitor(Targets targets, Recovery recovery)
+        internal MinimizeMonitor(Targets targets, Recovery recovery, bool hideOnMinimize = true)
         {
             this.targets = targets;
             this.recovery = recovery;
+            this.hideOnMinimize = hideOnMinimize;
+        }
+
+        internal void SetHideOnMinimize(bool enabled)
+        {
+            if (hideOnMinimize == enabled) return;
+            hideOnMinimize = enabled;
+            observations.Clear();
         }
 
         internal void Reset()
@@ -308,6 +389,7 @@ namespace AgyWindowsTray
         internal void Poll(Func<bool> trayReady)
         {
             recovery.ReleaseStaleOrShown();
+            if (!hideOnMinimize) return;
             var current = new Dictionary<long, Observation>();
             foreach (WindowIdentity window in targets.DesktopWindows())
             {
