@@ -105,5 +105,17 @@ foreach ($subdir in $subdirs) {
     if ((Test-Path -LiteralPath $dirPath) -and !(Get-ChildItem -LiteralPath $dirPath -Force)) { Remove-Item -LiteralPath $dirPath }
 }
 if (!(Get-ChildItem -LiteralPath $destination -Force)) { Remove-Item -LiteralPath $destination }
-if ((Test-Path -LiteralPath $state) -and !(Get-ChildItem -LiteralPath $state -Force)) { Remove-Item -LiteralPath $state }
+if (Test-Path -LiteralPath $state) {
+    foreach ($stateFile in @('settings.json', 'settings.json.tmp')) {
+        $stateFilePath = Join-Path $state $stateFile
+        $item = Get-Item -LiteralPath $stateFilePath -Force -ErrorAction SilentlyContinue
+        if ($item) {
+            if ($item.PSIsContainer -or ($item.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
+                throw "Unexpected state file $($item.FullName)"
+            }
+            Remove-Item -LiteralPath $stateFilePath
+        }
+    }
+    if (!(Get-ChildItem -LiteralPath $state -Force)) { Remove-Item -LiteralPath $state }
+}
 Write-Output "Uninstalled $destination"
