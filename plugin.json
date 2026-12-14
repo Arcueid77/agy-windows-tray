@@ -3,5 +3,5 @@
   "displayName": "Antigravity Windows Tray",
   "version": "1.1.0",
   "author": "Arcueid77",
-  "description": "An independently launched Windows x64 helper that minimizes Antigravity to the tray and restores the original window."
+  "description": "Windows x64 tray companion for Antigravity: auto-starts via sidecar, hides windows on minimize/close/Alt+F4, and restores them instantly without reloading."
 }

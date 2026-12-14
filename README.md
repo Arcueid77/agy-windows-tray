@@ -6,17 +6,19 @@
 
 ## 中文
 
-适用于 Windows 10 22H2 / Windows 11 x64（基于系统自带 .NET Framework 4.8+）的 Antigravity 托盘助手，支持最小化、标题栏关闭按钮（`×`）与 `Alt+F4` 隐藏窗口到系统托盘，零外部网络请求、零凭据读取、不修改 `app.asar`。
+适用于 Windows 10 22H2 / Windows 11 x64（基于系统自带 .NET Framework 4.8+）的 Antigravity 托盘助手：随客户端自动启动，支持最小化、标题栏关闭按钮（`×`）与 `Alt+F4` 隐藏原窗口到系统托盘并秒级恢复，无需重新初始化或重载页面；零外部网络请求、零凭据读取、不修改 `app.asar`。
 
 ### 功能特性
 
 - **随客户端自启动**：通过 `sidecars/tray/` 随 Antigravity 启动自动拉起，客户端彻底退出时自动调用 `--restore` 清理恢复；也支持直接手动运行 `AgyWindowsTray.exe`。
-- **完整托盘体验**：
+- **完整托盘体验（保留原窗口、不重载）**：
   - 托盘显示从本地 `Antigravity.exe` 提取的应用图标；
-  - 最小化、`×` 关闭按钮及 `Alt+F4` 均隐藏窗口到托盘（支持多窗口，自动跳过 DevTools）；
+  - 最小化、`×` 关闭按钮及 `Alt+F4` 均**隐藏**原窗口到托盘（支持多窗口，自动跳过 DevTools）；与 Antigravity 原生 `Run in background`（关闭时销毁窗口、重开需重建窗口并重新初始化前端）不同，本助手会直接恢复原窗口，打开即用且后台对话持续运行；
   - 左键单击 / 双击托盘图标恢复并置顶窗口；
   - 右键菜单支持 **打开 Antigravity**、**退出托盘助手**（恢复窗口但保留客户端运行）与 **退出 Antigravity**（恢复并正常关闭客户端）。
 - **异常恢复**：记录窗口身份与显示状态到 `recovery-*.json`，如助手意外中止，运行 `AgyWindowsTray.exe --restore` 即可安全恢复原窗口。
+
+> **使用提示**：开启本插件时，建议在 Antigravity 设置中关闭原生的 **Run in background**，以避免任务栏托盘区出现重复图标；需要彻底退出客户端时，请右键托盘选择 **退出 Antigravity**。
 
 ### 安装与卸载
 
@@ -60,17 +62,19 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\scripts\test.ps1
 
 ## English
 
-A Windows 10 22H2 / Windows 11 x64 companion tray helper for Antigravity (built with the inbox .NET Framework 4.8+ compiler). Hide Antigravity windows to the system tray on minimize, close (`×`), or `Alt+F4` with zero outbound network requests, zero credential access, and zero modifications to `app.asar`.
+A Windows 10 22H2 / Windows 11 x64 companion tray helper for Antigravity (built with the inbox .NET Framework 4.8+ compiler). Auto-starts with Antigravity and hides the original window to the system tray on minimize, close (`×`), or `Alt+F4`, restoring it instantly without reloading or re-initializing — with zero outbound network requests, zero credential access, and zero modifications to `app.asar`.
 
 ### Features
 
 - **Auto-start with Antigravity**: Included `sidecars/tray/` launcher starts `AgyWindowsTray.exe` automatically when Antigravity opens and restores hidden windows on shutdown. Standalone manual launch is also supported.
-- **Native-like Tray UX**:
+- **Native-like Tray UX (Instant Restore, No Reload)**:
   - Uses the application icon extracted read-only from your local `Antigravity.exe`;
-  - Hides verified Antigravity windows (multi-window aware, skipping DevTools) on minimize, titlebar close (`×`), or `Alt+F4`;
+  - **Hides** verified Antigravity windows (multi-window aware, skipping DevTools) on minimize, titlebar close (`×`), or `Alt+F4`. Unlike Antigravity's built-in **Run in background** (which destroys the window on close and recreates/re-initializes the frontend on reopen), this helper preserves the original window so it reopens instantaneously while background conversations keep running;
   - Left-click / double-click the tray icon to restore and focus windows;
   - Right-click menu offers **Open Antigravity**, **Exit tray helper** (restores windows while keeping Antigravity running), and **Quit Antigravity** (restores and closes Antigravity gracefully).
 - **Crash Recovery**: Tracks verified window identities in `recovery-*.json`. Run `AgyWindowsTray.exe --restore` to recover hidden windows after a forced termination (exit code `0` confirms completion).
+
+> **Tip**: When using this plugin, consider turning **off** Antigravity's built-in **Run in background** setting to avoid duplicate tray icons. Use **Quit Antigravity** from the tray menu whenever you want to exit the app completely.
 
 ### Install & Uninstall
 
