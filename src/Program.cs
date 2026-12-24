@@ -44,16 +44,19 @@ namespace AgyWindowsTray
             string executable = null;
             bool restore = false;
             bool hideForeground = false;
+            bool? hideOnMinimizeOverride = null;
             for (int i = 0; i < args.Length; i++)
             {
                 switch (args[i])
                 {
                     case "--restore": restore = true; break;
                     case "--hide-foreground": hideForeground = true; break;
+                    case "--hide-on-minimize": hideOnMinimizeOverride = true; break;
+                    case "--no-hide-on-minimize": hideOnMinimizeOverride = false; break;
                     case "--home": home = Next(args, ref i); break;
                     case "--antigravity-exe": executable = Next(args, ref i); break;
                     case "--help":
-                        Console.WriteLine("AgyWindowsTray.exe [--antigravity-exe <absolute path>] [--home <absolute path>]");
+                        Console.WriteLine("AgyWindowsTray.exe [--antigravity-exe <absolute path>] [--home <absolute path>] [--no-hide-on-minimize | --hide-on-minimize]");
                         Console.WriteLine("AgyWindowsTray.exe --restore [--home <absolute path>]");
                         Console.WriteLine("AgyWindowsTray.exe --hide-foreground [--home <absolute path>]");
                         return 0;
@@ -107,11 +110,13 @@ namespace AgyWindowsTray
 
                     try { Windows.SetThreadDpiAwarenessContext(new IntPtr(-4)); }
                     catch (EntryPointNotFoundException) { }
+                    var settings = new SettingsStore(home);
+                    bool hideOnMinimize = hideOnMinimizeOverride.HasValue ? hideOnMinimizeOverride.Value : settings.Load().HideOnMinimize;
                     var targets = new Targets(executable);
-                    var monitor = new MinimizeMonitor(targets, recovery);
+                    var monitor = new MinimizeMonitor(targets, recovery, hideOnMinimize);
                     Application.EnableVisualStyles();
                     Application.SetUnhandledExceptionMode(UnhandledExceptionMode.ThrowException);
-                    using (var tray = new Tray(targets, monitor, recovery, stop, hide))
+                    using (var tray = new Tray(targets, monitor, recovery, settings, stop, hide))
                     {
                         try { Application.Run(tray); }
                         finally
