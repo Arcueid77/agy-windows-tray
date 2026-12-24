@@ -71,6 +71,7 @@ namespace AgyWindowsTray
     {
         private readonly HashSet<string> images = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         internal readonly string PrimaryImagePath;
+        private readonly Dictionary<uint, long> otherProcesses = new Dictionary<uint, long>();
         internal static readonly uint Session = (uint)Process.GetCurrentProcess().SessionId;
 
         internal Targets(string explicitPath)
@@ -128,10 +129,19 @@ namespace AgyWindowsTray
         {
             var found = new List<WindowIdentity>();
             if (images.Count == 0) return found;
+            // Cache only negative lookups and never use a cache entry to authorize a hide.
+            long now = Stopwatch.GetTimestamp();
+            if (otherProcesses.Count > 256) otherProcesses.Clear();
             Windows.EnumWindows(delegate(IntPtr hwnd, IntPtr unused) {
-                if (!Windows.IsWindowVisible(hwnd)) return true;
+                if (!Windows.IsWindowVisible(hwnd) || !Windows.IsDesktopWindow(hwnd)) return true;
+                uint pid;
+                long retry;
+                if (Windows.GetWindowThreadProcessId(hwnd, out pid) == 0 ||
+                    (otherProcesses.TryGetValue(pid, out retry) && now < retry)) return true;
                 WindowIdentity identity;
                 if (IsTargetWindow(hwnd, out identity)) found.Add(identity);
+                else if (identity != null && !images.Contains(identity.ImagePath))
+                    otherProcesses[identity.Pid] = now + 4 * Stopwatch.Frequency;
                 return true;
             }, IntPtr.Zero);
             return found;
@@ -146,7 +156,7 @@ namespace AgyWindowsTray
         internal const uint WmNcHitTest = 0x0084;
         internal const int HtClose = 20, VkF4 = 0x73, LlkhfAltDown = 0x20;
         internal const int WhKeyboardLl = 13, WhMouseLl = 14;
-        internal const uint NimAdd = 0, NimDelete = 2;
+        internal const uint NimAdd = 0, NimModify = 1, NimDelete = 2;
         private const int GwlStyle = -16, GwlExtendedStyle = -20, WsMinimizeBox = 0x20000, WsExToolWindow = 0x80;
         private const uint GwOwner = 4, GaRoot = 2, QueryLimitedInformation = 0x1000, AsyncPlacement = 4;
         internal delegate bool EnumWindow(IntPtr hwnd, IntPtr data);
@@ -184,11 +194,18 @@ namespace AgyWindowsTray
             if (thread == 0 || pid == 0 || !ProcessIdToSessionId(pid, out session) || session != Targets.Session) return false;
             using (var process = OpenProcess(QueryLimitedInformation, false, pid))
             {
-                uint length = 32768;
+                uint length = 512;
                 long created, exited, kernel, user;
                 var path = new StringBuilder((int)length);
                 if (process.IsInvalid || !GetProcessTimes(process, out created, out exited, out kernel, out user) ||
-                    exited != 0 || !QueryFullProcessImageName(process, 0, path, ref length)) return false;
+                    exited != 0) return false;
+                if (!QueryFullProcessImageName(process, 0, path, ref length))
+                {
+                    if (Marshal.GetLastWin32Error() != 122) return false;
+                    length = 32768;
+                    path = new StringBuilder((int)length);
+                    if (!QueryFullProcessImageName(process, 0, path, ref length)) return false;
+                }
                 uint confirmed;
                 if (GetWindowThreadProcessId(hwnd, out confirmed) != thread || confirmed != pid) return false;
                 identity = new WindowIdentity { Handle = hwnd.ToInt64(), Pid = pid, Thread = thread, ProcessCreated = created, ImagePath = path.ToString() };
@@ -196,10 +213,48 @@ namespace AgyWindowsTray
             }
         }
 
+        internal static string Title(IntPtr hwnd)
+        {
+            var title = new StringBuilder(512);
+            return GetWindowText(hwnd, title, title.Capacity) > 0 ? title.ToString() : "";
+        }
+
+        internal static bool Responds(IntPtr hwnd)
+        {
+            IntPtr ignored;
+            return SendMessageTimeout(hwnd, WmNull, IntPtr.Zero, IntPtr.Zero, 2, 20, out ignored) != IntPtr.Zero;
+        }
+
+        internal static bool Same(WindowIdentity expected)
+        {
+            WindowIdentity actual;
+            return TryReadIdentity(expected.Hwnd, out actual) && expected.Matches(actual);
+        }
+
+        internal static void Activate(WindowIdentity target)
+        {
+            if (!Same(target) || !IsWindowVisible(target.Hwnd)) return;
+            if (IsIconic(target.Hwnd)) ShowWindowAsync(target.Hwnd, 9);
+            SetForegroundWindow(target.Hwnd);
+        }
+
         internal static bool QueueRestore(IntPtr hwnd, Placement placement)
         {
             placement.Length = (uint)Marshal.SizeOf(typeof(Placement));
             placement.Flags = AsyncPlacement;
+            // Only intervene if the old monitor is gone. Preserve negative coordinates on live monitors.
+            if (MonitorFromRect(ref placement.Normal, 0) == IntPtr.Zero)
+            {
+                WindowRect work;
+                if (SystemParametersInfo(48, 0, out work, 0))
+                {
+                    int width = (int)Math.Min((long)placement.Normal.Right - placement.Normal.Left, work.Right - work.Left);
+                    int height = (int)Math.Min((long)placement.Normal.Bottom - placement.Normal.Top, work.Bottom - work.Top);
+                    int left = (work.Right - work.Left - width) / 2;
+                    int top = (work.Bottom - work.Top - height) / 2;
+                    placement.Normal = new WindowRect { Left = left, Top = top, Right = left + width, Bottom = top + height };
+                }
+            }
             return SetWindowPlacement(hwnd, ref placement);
         }
 
@@ -220,6 +275,15 @@ namespace AgyWindowsTray
             internal IntPtr BalloonIcon;
         }
 
+        internal delegate void WinEventProc(IntPtr hook, uint type, IntPtr hwnd, int obj, int child, uint thread, uint time);
+        [DllImport("user32.dll")] internal static extern IntPtr SetWinEventHook(uint min, uint max, IntPtr module,
+            WinEventProc callback, uint pid, uint thread, uint flags);
+        [DllImport("user32.dll")] internal static extern bool UnhookWinEvent(IntPtr hook);
+        [DllImport("user32.dll")] internal static extern bool RegisterHotKey(IntPtr hwnd, int id, uint modifiers, uint key);
+        [DllImport("user32.dll")] internal static extern bool UnregisterHotKey(IntPtr hwnd, int id);
+        [DllImport("user32.dll")] internal static extern bool DestroyIcon(IntPtr icon);
+        [DllImport("user32.dll")] private static extern IntPtr MonitorFromRect(ref WindowRect rect, uint flags);
+        [DllImport("user32.dll", CharSet=CharSet.Unicode)] private static extern bool SystemParametersInfo(uint action, uint param, out WindowRect rect, uint update);
         [DllImport("user32.dll")] internal static extern bool EnumWindows(EnumWindow callback, IntPtr data);
         [DllImport("user32.dll")] internal static extern IntPtr GetAncestor(IntPtr window, uint flags);
         [DllImport("user32.dll")] internal static extern IntPtr GetWindow(IntPtr window, uint command);
@@ -255,7 +319,7 @@ namespace AgyWindowsTray
         [DllImport("kernel32.dll")] private static extern SafeProcessHandle OpenProcess(uint access, bool inherit, uint pid);
         [DllImport("kernel32.dll")] private static extern bool GetProcessTimes(SafeProcessHandle process, out long created,
             out long exited, out long kernel, out long user);
-        [DllImport("kernel32.dll", CharSet = CharSet.Unicode)] private static extern bool QueryFullProcessImageName(SafeProcessHandle process,
+        [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)] private static extern bool QueryFullProcessImageName(SafeProcessHandle process,
             uint flags, StringBuilder path, ref uint length);
         [DllImport("kernel32.dll")] internal static extern bool AttachConsole(uint process);
     }

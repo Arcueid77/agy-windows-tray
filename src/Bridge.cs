@@ -1,0 +1,163 @@
+using System;
+using System.Collections.Generic;
+using System.Diagnostics;
+using System.IO;
+using System.Linq;
+using System.Runtime.Serialization;
+using System.Runtime.Serialization.Json;
+using System.Text;
+using System.Text.RegularExpressions;
+using System.Threading;
+
+namespace AgyWindowsTray
+{
+    internal enum Activity { Unknown, Idle, Running, Unread, Waiting, Error }
+
+    // Only a small state summary crosses the private child pipes. Never accept an
+    // HWND, executable, command, message body, or path from a page.
+    [DataContract]
+    internal sealed class Report
+    {
+        [DataMember] internal string kind { get; set; }
+        [DataMember] internal int id { get; set; }
+        [DataMember] internal int seq { get; set; }
+        [DataMember] internal string title { get; set; }
+        [DataMember] internal bool focused { get; set; }
+        [DataMember] internal string state { get; set; }
+        [DataMember] internal int unread { get; set; }
+        [DataMember] internal bool busy { get; set; }
+        [DataMember] internal bool changed { get; set; }
+
+        internal Activity Status
+        {
+            get
+            {
+                switch (state)
+                {
+                    case "running": return Activity.Running;
+                    case "waiting": return Activity.Waiting;
+                    case "error": return Activity.Error;
+                    case "unread": return Activity.Unread;
+                    case "idle": return Activity.Idle;
+                    default: return Activity.Unknown;
+                }
+            }
+        }
+    }
+
+    internal sealed class Bridge : IDisposable
+    {
+        private readonly StreamWriter output;
+        private volatile bool disposed;
+        internal Bridge(Action<Report> dispatch)
+        {
+            output = new StreamWriter(Console.OpenStandardOutput(), new UTF8Encoding(false)) { AutoFlush = true };
+            var reader = new Thread(new ThreadStart(delegate {
+                var serializer = new DataContractJsonSerializer(typeof(Report));
+                try
+                {
+                    using (var input = new StreamReader(Console.OpenStandardInput(), Encoding.UTF8))
+                    {
+                        string line;
+                        while (!disposed && (line = input.ReadLine()) != null)
+                        {
+                            if (line.Length > 4096) continue;
+                            try
+                            {
+                                using (var data = new MemoryStream(Encoding.UTF8.GetBytes(line)))
+                                {
+                                    var report = serializer.ReadObject(data) as Report;
+                                    if (report != null) dispatch(report);
+                                }
+                            }
+                            catch (SerializationException) { }
+                            catch (FormatException) { }
+                        }
+                    }
+                }
+                catch (IOException) { }
+                finally { if (!disposed) dispatch(new Report { kind = "stop" }); }
+            })) { IsBackground = true, Name = "Tray sidecar" };
+            reader.Start();
+        }
+
+        internal void Send(string command)
+        {
+            if (disposed) return;
+            try { output.WriteLine(command); }
+            catch (IOException) { }
+        }
+        public void Dispose()
+        {
+            disposed = true;
+            try { output.Dispose(); } catch (IOException) { }
+        }
+    }
+
+    internal sealed class Page
+    {
+        internal WindowIdentity Window;
+        internal Report Report;
+        internal long Updated;
+        internal bool Fresh { get { return Stopwatch.GetTimestamp() - Updated < Stopwatch.Frequency * 9; } }
+    }
+
+    internal sealed class PageMap
+    {
+        private readonly Dictionary<int, Page> pages = new Dictionary<int, Page>();
+        internal int Count { get { return pages.Count; } }
+        internal void Clear() { pages.Clear(); }
+        internal void Remove(int id) { pages.Remove(id); }
+        internal void Expire()
+        {
+            foreach (int key in pages.Where(pair => !pair.Value.Fresh).Select(pair => pair.Key).ToList()) pages.Remove(key);
+        }
+        internal Page Find(int id)
+        {
+            Page result;
+            return pages.TryGetValue(id, out result) && result.Fresh ? result : null;
+        }
+        internal Page For(WindowIdentity window)
+        {
+            return pages.Values.FirstOrDefault(p => p.Fresh && p.Window.Matches(window));
+        }
+
+        internal static string Normalize(string title)
+        {
+            return Regex.Replace((title ?? "").Trim(), @"^\(\d+\)\s*", "");
+        }
+
+        internal static int UnreadFrom(string title)
+        {
+            var match = Regex.Match(title ?? "", @"^\((\d{1,6})\)\s*");
+            return match.Success ? Int32.Parse(match.Groups[1].Value) : 0;
+        }
+
+        internal Page Update(Report next, IList<WindowIdentity> windows)
+        {
+            if (next.id <= 0 || next.title == null || next.title.Length > 511) return null;
+            var previous = Find(next.id);
+            string text = Normalize(next.title);
+            if (text.Length == 0) return null;
+            var matches = windows.Where(w => Normalize(Windows.Title(w.Hwnd)) == text).ToList();
+            WindowIdentity target = null;
+            if (previous != null)
+                target = matches.FirstOrDefault(w => previous.Window.Matches(w));
+            if (previous != null && target == null && windows.Any(w => w.Matches(previous.Window)))
+            {
+                // The tab may have navigated before the native caption updated.
+                // Do not steal another window whose old title happens to match.
+                return null;
+            }
+            if (target == null && matches.Count == 1) target = matches[0];
+            if (target == null && next.focused)
+                target = matches.FirstOrDefault(w => w.Hwnd == Windows.GetForegroundWindow());
+            if (target == null || !Windows.Same(target)) { Remove(next.id); return null; }
+            var owner = For(target);
+            if (owner != null && owner.Report.id != next.id) { Remove(next.id); return null; }
+            var page = new Page { Window = target, Report = next, Updated = Stopwatch.GetTimestamp() };
+            pages[next.id] = page;
+            return page;
+        }
+    }
+}

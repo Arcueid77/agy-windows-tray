@@ -28,7 +28,11 @@ namespace AgyWindowsTray
             if (consoleMode) Windows.AttachConsole(0xffffffff);
             try
             {
-                return Run(args);
+                int code = Run(args);
+                if (code != 75 || Array.IndexOf(args, "--sidecar") >= 0) return code;
+                Process.Start(new ProcessStartInfo(Application.ExecutablePath,
+                    Environment.CommandLine.Substring(FirstArgumentEnd(Environment.CommandLine))) { UseShellExecute = false });
+                return 0;
             }
             catch (Exception error)
             {
@@ -38,25 +42,34 @@ namespace AgyWindowsTray
             }
         }
 
+        private static int FirstArgumentEnd(string command)
+        {
+            int stop = command.StartsWith("\"", StringComparison.Ordinal) ? command.IndexOf('"', 1) + 1 : command.IndexOf(' ');
+            return stop <= 0 ? command.Length : stop;
+        }
+
         private static int Run(string[] args)
         {
             string home = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
             string executable = null;
             bool restore = false;
             bool hideForeground = false;
+            bool bridge = false, lightweight = false;
             bool? hideOnMinimizeOverride = null;
             for (int i = 0; i < args.Length; i++)
             {
                 switch (args[i])
                 {
                     case "--restore": restore = true; break;
+                    case "--sidecar": bridge = true; break;
+                    case "--lightweight": lightweight = true; break;
                     case "--hide-foreground": hideForeground = true; break;
                     case "--hide-on-minimize": hideOnMinimizeOverride = true; break;
                     case "--no-hide-on-minimize": hideOnMinimizeOverride = false; break;
                     case "--home": home = Next(args, ref i); break;
                     case "--antigravity-exe": executable = Next(args, ref i); break;
                     case "--help":
-                        Console.WriteLine("AgyWindowsTray.exe [--antigravity-exe <absolute path>] [--home <absolute path>] [--no-hide-on-minimize | --hide-on-minimize]");
+                        Console.WriteLine("AgyWindowsTray.exe [--antigravity-exe <absolute path>] [--home <absolute path>] [--no-hide-on-minimize | --hide-on-minimize] [--lightweight]");
                         Console.WriteLine("AgyWindowsTray.exe --restore [--home <absolute path>]");
                         Console.WriteLine("AgyWindowsTray.exe --hide-foreground [--home <absolute path>]");
                         return 0;
@@ -64,6 +77,9 @@ namespace AgyWindowsTray
                 }
             }
 
+            if (restore && hideForeground) throw new ArgumentException("Choose one action.");
+            try { Windows.SetThreadDpiAwarenessContext(new IntPtr(-4)); }
+            catch (EntryPointNotFoundException) { }
             home = LocalPaths.FullPath(home);
             var journal = new Journal(home);
             string sid;
@@ -108,15 +124,13 @@ namespace AgyWindowsTray
                         return complete ? 0 : 2;
                     }
 
-                    try { Windows.SetThreadDpiAwarenessContext(new IntPtr(-4)); }
-                    catch (EntryPointNotFoundException) { }
                     var settings = new SettingsStore(home);
-                    bool hideOnMinimize = hideOnMinimizeOverride.HasValue ? hideOnMinimizeOverride.Value : settings.Load().HideOnMinimize;
+                    var preferences = settings.Load();
                     var targets = new Targets(executable);
-                    var monitor = new MinimizeMonitor(targets, recovery, hideOnMinimize);
+                    var monitor = new MinimizeMonitor(recovery, hideOnMinimizeOverride ?? preferences.HideOnMinimize);
                     Application.EnableVisualStyles();
                     Application.SetUnhandledExceptionMode(UnhandledExceptionMode.ThrowException);
-                    using (var tray = new Tray(targets, monitor, recovery, settings, stop, hide))
+                    using (var tray = new Tray(targets, monitor, recovery, settings, preferences, stop, hide, bridge, lightweight))
                     {
                         try { Application.Run(tray); }
                         finally
@@ -125,8 +139,8 @@ namespace AgyWindowsTray
                                 MessageBox.Show(Text("Some windows are still pending recovery. Run AgyWindowsTray.exe --restore.",
                                     "仍有窗口待恢复。可运行 AgyWindowsTray.exe --restore。"), Caption, MessageBoxButtons.OK, MessageBoxIcon.Warning);
                         }
+                        return tray.Restart ? 75 : 0;
                     }
-                    return 0;
                 }
                 finally { mutex.ReleaseMutex(); }
             }

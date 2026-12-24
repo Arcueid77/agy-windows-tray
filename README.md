@@ -1,123 +1,91 @@
 # Antigravity Windows Tray
 
-[中文](#中文) | [English](#english)
+[下载 Windows x64 版](https://github.com/Arcueid77/agy-windows-tray/releases/latest) · [English](#english) · [v2.0 更新记录](releases/v2.0.md)
 
----
+把 Antigravity 原窗口收进系统托盘，返回时无需重新加载页面。单击托盘图标恢复窗口，右键可选择项目或查看任务状态。任务本身的运行与保留由客户端负责。
 
-## 中文
+适用于 Windows 10 22H2 / Windows 11 x64 和 .NET Framework 4.8。直接运行 EXE 即可使用窗口功能。完整模式需要客户端能启动 Node.js Sidecar，建议使用 Node.js 24。任务状态依赖兼容的 [Agy Powertools](https://github.com/WhiteBr1ck/agy-powertools) 本机接口。
 
-适用于 Windows 10 22H2 / Windows 11 x64（基于系统自带 .NET Framework 4.8+）的 Antigravity 托盘助手：随客户端自动启动，支持最小化、标题栏关闭按钮（`×`）与 `Alt+F4` 隐藏原窗口到系统托盘并秒级恢复，无需重新初始化或重载页面；零外部网络请求、零凭据读取、不修改 `app.asar`。
+## 安装与升级
 
-### 功能特性
-
-- **随客户端自启动**：通过 `sidecars/tray/` 随 Antigravity 启动自动拉起，客户端彻底退出时自动调用 `--restore` 清理恢复；也支持直接手动运行 `AgyWindowsTray.exe`。
-- **完整托盘体验（保留原窗口、不重载）**：
-  - 托盘显示从本地 `Antigravity.exe` 提取的应用图标；
-  - 最小化、`×` 关闭按钮及 `Alt+F4` 均**隐藏**原窗口到托盘（支持多窗口，自动跳过 DevTools）；与 Antigravity 原生 `Run in background`（关闭时销毁窗口、重开需重建窗口并重新初始化前端）不同，本助手会直接恢复原窗口，打开即用且后台对话持续运行；
-  - 左键单击 / 双击托盘图标恢复并置顶窗口；
-  - 右键菜单支持 **打开 Antigravity**、**最小化时隐藏到托盘**（可勾选并持久化保存，取消勾选后最小化保留在任务栏，仅关闭与 `Alt+F4` 隐藏到托盘）、**退出托盘助手**（恢复窗口但保留客户端运行）与 **退出 Antigravity**（恢复并正常关闭客户端）。
-- **异常恢复**：记录窗口身份与显示状态到 `recovery-*.json`，如助手意外中止，运行 `AgyWindowsTray.exe --restore` 即可安全恢复原窗口。
-
-> **使用提示**：开启本插件时，建议在 Antigravity 设置中关闭原生的 **Run in background**，以避免任务栏托盘区出现重复图标；需要彻底退出客户端时，请右键托盘选择 **退出 Antigravity**。
-
-### 安装与卸载
-
-从 Release ZIP 解压后的目录运行：
+下载 Release 中的 Windows ZIP 并解压。在包含 `AgyWindowsTray.exe` 的目录里选择对应命令。助手不会自动更新。
 
 ```powershell
-# 安装到 %USERPROFILE%\.gemini\config\plugins\agy-powertools-mods-windows-tray\
-powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\manage.ps1 -Action Install
+# 首次安装
+.\manage.ps1 -Action Install
+
+# 已安装 v1.0、v1.1 或 v2.x 时，从新包目录升级
+.\manage.ps1 -Action Upgrade
 ```
 
-安装后重启一次 Antigravity 即可自动生效。如需卸载，在已安装目录运行（会先自动恢复所有隐藏窗口再清理文件）：
+安装位置为 `%USERPROFILE%\.gemini\config\plugins\agy-powertools-mods-windows-tray\`。升级前先恢复旧窗口，保留偏好设置和用户额外文件。安装或升级后，请在工作保存好时重启一次 Antigravity。若文件被占用，退出客户端后重试。
 
-```powershell
-powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\manage.ps1 -Action Uninstall
-```
+只需要最小化到托盘时，可直接运行 `AgyWindowsTray.exe --lightweight`，或在托盘设置中切换轻量模式。客户端自带的 **Run in background** 可能产生另一个托盘图标，可按需在客户端设置中关闭。
 
-> 常用可选参数：
-> - `--restore`：恢复已隐藏窗口并退出运行中的助手（返回码 `0` 表示已完成或记录已失效）。
-> - `--no-hide-on-minimize` / `--hide-on-minimize`：本次运行覆盖“最小化时隐藏到托盘”设置（仍拦截 `×` 与 `Alt+F4`）。
-> - `--antigravity-exe "D:\Apps\Antigravity.exe"`：指定自定义安装路径（仍会校验产品名与进程路径）。
-> - `--home "C:\Test Home"` / `-HomeDirectory`：用于隔离测试配置目录。
+## 使用
 
-### 读写与权限范围
+- 默认在最小化、点击关闭按钮和按 Alt+F4 时隐藏。三个行为可分别开关。助手启动前已最小化的窗口不会被自动接管。
+- 单击默认恢复全部隐藏窗口，可改为只恢复最近隐藏的窗口。右键可以选择单个窗口、恢复全部、手动隐藏全部。
+- 可选 **Ctrl+Alt+A** 唤醒、启动时隐藏、仅在任务进行时自动隐藏、任务状态通知和免打扰。快捷键默认关闭，注册冲突会提示。
+- **仅在任务进行时自动隐藏** 依赖运行或等待信号。状态未知时保留客户端原有行为，包括正常关闭。轻量模式停用这项限制。
+- **运行诊断** 显示窗口数量、已匹配的页面、快捷键和钩子状态。重启助手会先恢复已隐藏窗口。**退出助手并恢复窗口** 保留客户端。**退出 Antigravity** 向已验证的窗口发送正常关闭请求，客户端仍可询问是否保存。
+- 同一 Windows 会话和配置目录只运行一个助手。命令行设置用于新实例，已有实例请通过托盘菜单调整。
 
-| 范围 | 行为 |
+| 托盘图标 | 含义 |
 | --- | --- |
-| Antigravity 程序文件 | 仅只读校验可执行文件路径、产品元数据与提取图标，不修改安装目录或 `app.asar`。 |
-| 当前 Windows 会话 | 每 250 ms 读取顶层窗口状态，仅在托盘就绪时拦截已核验 Antigravity 窗口的 `×` 与 `Alt+F4`。 |
-| Sidecar (`sidecars/tray/`) | 拉起 `AgyWindowsTray.exe` 前剥离 `ANTIGRAVITY_*` / `AGY_*` 环境变量，仅读取本机 `DevToolsActivePort` 并连接 `127.0.0.1` 页面拦截自绘关闭按钮。 |
-| 独立状态目录 | 仅写入 `%USERPROFILE%\.gemini\antigravity\plugin_data\agy-powertools-mods-windows-tray\` 下的 `recovery-*.json`（恢复后自动清理）与可选的 `settings.json`（卸载时自动清理）。 |
+| 原始图标 | 空闲或只有窗口信息 |
+| 蓝色脉动 | 任务进行中 |
+| 黄色 | 等待用户操作 |
+| 绿色 | 存在未读结果 |
+| 红色 | 当前任务报告了错误 |
 
-### 构建与测试
+悬停显示隐藏窗口数、未读数与助手运行时间。多个窗口可能反映同一个账户的未读总数，因此取最大值。首次连接和切换页面只建立基线。后台状态变化可触发 Windows 通知，点击通知返回相关窗口。Windows 通知设置会影响提醒是否显示。
+
+状态来自 Powertools 的运行列表、执行状态和未读计数。缺少接口时从窗口标题读取 `(N)`，没有可信信号时显示“仅窗口”。任务结束不代表执行成功。手动运行 EXE 不提供页面桥接。自绘关闭按钮需要 Sidecar，页面无法唯一匹配或桥接失效时，按钮可能按客户端默认方式关闭窗口。
+
+## 恢复与卸载
+
+助手被强制结束后，可以用同一份 EXE 运行以下命令。返回码 0 表示已恢复或记录已失效，非零时请保留记录并重试。
 
 ```powershell
-powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\scripts\build.ps1
-powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\scripts\test.ps1
+$p = Start-Process .\AgyWindowsTray.exe -ArgumentList '--restore' -Wait -PassThru
+$p.ExitCode
 ```
 
-构建脚本使用 Windows 自带的 Framework64 C# 编译器生成 x64 EXE，并将 ZIP 与 `.sha256` 输出到 `dist\`；测试脚本需要 Python 3.8+。
+在安装目录执行 `.\manage.ps1 -Action Uninstall` 可恢复窗口并删除本插件的已知文件、设置及空目录。如有其他 Windows 会话的恢复记录，请先回到原会话执行恢复。便携副本可在恢复成功后删除。
 
----
+可选参数包括 `--antigravity-exe "D:\Apps\Antigravity.exe"`、`--no-hide-on-minimize`、`--hide-on-minimize`、`--lightweight` 和 `--home "C:\Test Home"`。隔离测试时，启动和恢复要使用同一个 `--home`，管理脚本使用 `-HomeDirectory`。
+
+## 运行范围
+
+| 组件 | 读写和权限 |
+| --- | --- |
+| 助手 | 普通用户权限。读取程序路径、产品信息、图标、会话内窗口标题及位置。核验进程创建时间、PID、窗口线程和生命周期标记。WinEvent 监听窗口变化，通常每两秒复查一次，事件不可用时缩短间隔。 |
+| 输入 | 关闭按钮和 Alt+F4 选项分别使用低级鼠标及键盘钩子，在独立线程仅拦截已识别目标的相关操作。不保存或上传键鼠输入。可选全局快捷键使用 RegisterHotKey。 |
+| Sidecar | 读取 DevToolsActivePort 或环境指定的端口文件。仅连接 127.0.0.1 调试端口，通过 CDP 读取本机客户端页面状态并临时监听自绘关闭按钮。子进程管道传递窗口标题、状态和操作编号，不传递对话正文。启动助手前移除 AGY_* 和 ANTIGRAVITY_* 环境变量。 |
+| 轻量模式 | 关闭键鼠钩子和 CDP，保留窗口事件、最小化、手动恢复及可选快捷键。 |
+| 持久化 | 仅向 `%USERPROFILE%\.gemini\antigravity\plugin_data\agy-powertools-mods-windows-tray\` 写入 `settings.json`、会话恢复记录 `recovery-*.json` 及临时文件。不保存窗口标题或对话内容。 |
+
+不访问外部网络，不读取凭据库，不修改 Antigravity 安装文件、`app.asar` 或 Powertools。无 MCP 或登录启动项。CDP 和任务状态的可用性随客户端版本变化。
+
+## 构建与验证
+
+```powershell
+.\scripts\build.ps1
+.\scripts\test.ps1
+```
+
+Windows 自带 Framework64 C# 编译器生成 ZIP 和 SHA-256 至 `dist\`。测试需要 Node.js 24。完整测试还需要 Python 3.8+ 和运行 Explorer 的交互式 Windows 会话。
+
+`-Headless` 运行独立 Win32 桌面的延迟恢复、设置和打包 Sidecar 测试。完整测试还会启动隔离配置及测试窗口，使用真实 Win32 托盘和子进程管道，自绘按钮与任务信号由模拟 CDP 提供。CI 对 main、PR 和版本标签构建并测试。与清单版本匹配的发布标签通过检查后会发布 ZIP 和校验文件。
 
 ## English
 
-A Windows 10 22H2 / Windows 11 x64 companion tray helper for Antigravity (built with the inbox .NET Framework 4.8+ compiler). Auto-starts with Antigravity and hides the original window to the system tray on minimize, close (`×`), or `Alt+F4`, restoring it instantly without reloading or re-initializing — with zero outbound network requests, zero credential access, and zero modifications to `app.asar`.
+Windows 10 22H2 / 11 x64 with .NET Framework 4.8. Extract the [latest Windows ZIP](https://github.com/Arcueid77/agy-windows-tray/releases/latest). Run the EXE for standalone window management or use `.\manage.ps1 -Action Install` to install beside Powertools. For upgrades run `.\manage.ps1 -Action Upgrade` from the new ZIP. Restart Antigravity when ready. Run `.\manage.ps1 -Action Uninstall` in the installed folder to restore windows and remove the companion.
 
-### Features
+- Minimize, close and Alt+F4 have separate switches. Left-click restores all or the most recently hidden window. Right-click to select a window, hide all, configure Ctrl+Alt+A, hide at startup, check diagnostics or restart the helper.
+- Blue means active, yellow needs input, green means unread results and red signals an error. Click a task notification to return to the matched window. Task status needs compatible Powertools APIs and the Node.js Sidecar (Node 24 recommended). Without these signals the helper falls back to title counts and window controls. Task-only mode leaves native close behavior intact if activity is unknown.
+- The standard-user helper verifies process and window identity. Optional low-level mouse and keyboard hooks handle close and Alt+F4. The Sidecar connects only to local CDP at 127.0.0.1 and temporarily listens for custom close clicks. Ambiguous or unavailable page matches may leave native close behavior in place. Lightweight mode disables CDP and input hooks.
+- Settings and recovery records are under `~/.gemini/antigravity/plugin_data/agy-powertools-mods-windows-tray/`. No remote connections, automatic updates, credential access or client modifications. Use `AgyWindowsTray.exe --restore` after a forced stop. A nonzero exit code means recovery needs another attempt. Use the same `--home` when testing. Other options include `--antigravity-exe`, `--lightweight`, `--hide-on-minimize` and `--no-hide-on-minimize`.
 
-- **Auto-start with Antigravity**: Included `sidecars/tray/` launcher starts `AgyWindowsTray.exe` automatically when Antigravity opens and restores hidden windows on shutdown. Standalone manual launch is also supported.
-- **Native-like Tray UX (Instant Restore, No Reload)**:
-  - Uses the application icon extracted read-only from your local `Antigravity.exe`;
-  - **Hides** verified Antigravity windows (multi-window aware, skipping DevTools) on minimize, titlebar close (`×`), or `Alt+F4`. Unlike Antigravity's built-in **Run in background** (which destroys the window on close and recreates/re-initializes the frontend on reopen), this helper preserves the original window so it reopens instantaneously while background conversations keep running;
-  - Left-click / double-click the tray icon to restore and focus windows;
-  - Right-click menu offers **Open Antigravity**, **Hide to tray on minimize** (persistent toggle — uncheck to keep minimized windows on the taskbar while still hiding on close/`Alt+F4`), **Exit tray helper** (restores windows while keeping Antigravity running), and **Quit Antigravity** (restores and closes Antigravity gracefully).
-- **Crash Recovery**: Tracks verified window identities in `recovery-*.json`. Run `AgyWindowsTray.exe --restore` to recover hidden windows after a forced termination (exit code `0` confirms completion).
-
-> **Tip**: When using this plugin, consider turning **off** Antigravity's built-in **Run in background** setting to avoid duplicate tray icons. Use **Quit Antigravity** from the tray menu whenever you want to exit the app completely.
-
-### Install & Uninstall
-
-Extract the release ZIP and run from the extracted folder:
-
-```powershell
-# Installs side-by-side into %USERPROFILE%\.gemini\config\plugins\agy-powertools-mods-windows-tray\
-powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\manage.ps1 -Action Install
-```
-
-Restart Antigravity once after installation so the `sidecars/tray/` launcher takes effect. To uninstall (automatically restores hidden windows first), run from the installed directory:
-
-```powershell
-powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\manage.ps1 -Action Uninstall
-```
-
-> Optional flags:
-> - `--restore`: Restore hidden windows and stop the running helper.
-> - `--no-hide-on-minimize` / `--hide-on-minimize`: Override the minimize-to-tray behavior for the current run (close `×` and `Alt+F4` still hide to tray).
-> - `--antigravity-exe "D:\Apps\Antigravity.exe"`: Target a custom Antigravity install path (product metadata is still verified).
-> - `--home "C:\Test Home"` / `-HomeDirectory`: Use an isolated profile directory.
-
-### Runtime Scope & Security
-
-| Scope | Behavior |
-| --- | --- |
-| Antigravity binaries | Read-only verification of `Antigravity.exe` metadata and icon extraction. Never modifies installation files or `app.asar`. |
-| Windows session | Polls window state every 250 ms; only hooks close (`×`) and `Alt+F4` for verified Antigravity desktop windows while the tray icon is active. |
-| Sidecar (`sidecars/tray/`) | Scrubs `ANTIGRAVITY_*` / `AGY_*` env vars before spawning `AgyWindowsTray.exe`; reads local `DevToolsActivePort` and connects only to `127.0.0.1` pages to intercept custom-drawn close clicks. |
-| Plugin state | Writes only `recovery-*.json` (cleaned up on restore) and optional `settings.json` (cleaned up on uninstall) under `%USERPROFILE%\.gemini\antigravity\plugin_data\agy-powertools-mods-windows-tray\`. |
-
-### Build & Test
-
-```powershell
-powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\scripts\build.ps1
-powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\scripts\test.ps1
-```
-
-Builds the x64 WinForms binary with Windows' inbox Framework64 `csc.exe` and outputs the ZIP + `.sha256` to `dist\`. Running `test.ps1` requires Python 3.8+.
-
----
-
-## Attribution & License
-
-Derived from [Agy Powertools PR #385](https://github.com/WhiteBr1ck/agy-powertools/pull/385) by Arcueid77 and implemented per the [Companion Plugin Guidelines](https://github.com/WhiteBr1ck/agy-powertools/blob/beta/docs/COMPANION_PLUGINS.md). Licensed under the [MIT License](LICENSE).
+Originated in [Agy Powertools PR #385](https://github.com/WhiteBr1ck/agy-powertools/pull/385). Thanks to [@lws123321](https://github.com/lws123321) for [configurable minimize behavior](https://github.com/Arcueid77/agy-windows-tray/pull/1). [MIT license](LICENSE).

@@ -1,7 +1,7 @@
 {
   "name": "agy-powertools-mods-windows-tray",
   "displayName": "Antigravity Windows Tray",
-  "version": "1.1.0",
+  "version": "2.0.0",
   "author": "Arcueid77",
-  "description": "Windows x64 tray companion for Antigravity: auto-starts via sidecar, hides windows on minimize/close/Alt+F4, and restores them instantly without reloading."
+  "description": "Windows tray companion for Antigravity with per-window restore, opt-in shortcuts, local task status and notifications."
 }

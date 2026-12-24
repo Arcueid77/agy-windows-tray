@@ -25,77 +25,6 @@ namespace AgyWindowsTray
         [DataMember(IsRequired = true)] internal List<RecoveryEntry> Windows;
     }
 
-    [DataContract]
-    internal sealed class SettingsFile
-    {
-        [DataMember(IsRequired = true)] internal int SchemaVersion;
-        [DataMember(IsRequired = true)] internal bool HideOnMinimize;
-    }
-
-    internal sealed class SettingsStore
-    {
-        private const int MaximumBytes = 4096;
-        private readonly string directory;
-        private readonly string path;
-        private readonly DataContractJsonSerializer serializer = new DataContractJsonSerializer(typeof(SettingsFile));
-
-        internal SettingsStore(string home)
-        {
-            directory = Path.Combine(home, ".gemini", "antigravity", "plugin_data", Program.PluginId);
-            path = Path.Combine(directory, "settings.json");
-        }
-
-        internal SettingsFile Load()
-        {
-            CheckPaths();
-            if (File.Exists(path + ".tmp")) File.Delete(path + ".tmp");
-            if (!File.Exists(path)) return Default();
-            try
-            {
-                using (var file = File.OpenRead(path))
-                {
-                    if (file.Length > MaximumBytes) return Default();
-                    var content = (SettingsFile)serializer.ReadObject(file);
-                    if (content == null || content.SchemaVersion != 1) return Default();
-                    return content;
-                }
-            }
-            catch (SerializationException) { return Default(); }
-        }
-
-        internal void Save(bool hideOnMinimize)
-        {
-            CheckPaths();
-            Directory.CreateDirectory(directory);
-            CheckPaths();
-            string temp = path + ".tmp";
-            try
-            {
-                using (var file = new FileStream(temp, FileMode.CreateNew, FileAccess.Write, FileShare.None, 4096, FileOptions.WriteThrough))
-                {
-                    serializer.WriteObject(file, new SettingsFile { SchemaVersion = 1, HideOnMinimize = hideOnMinimize });
-                    if (file.Length > MaximumBytes) throw new IOException("Settings file is too large.");
-                    file.Flush(true);
-                }
-                if (File.Exists(path)) File.Replace(temp, path, null);
-                else File.Move(temp, path);
-            }
-            finally { File.Delete(temp); }
-        }
-
-        private void CheckPaths()
-        {
-            LocalPaths.CheckDirectoryChain(directory);
-            LocalPaths.CheckAttributes(path, false);
-            LocalPaths.CheckAttributes(path + ".tmp", false);
-        }
-
-        private static SettingsFile Default()
-        {
-            return new SettingsFile { SchemaVersion = 1, HideOnMinimize = true };
-        }
-    }
-
     internal sealed class Journal
     {
         internal const int MaximumEntries = 64;
@@ -183,21 +112,33 @@ namespace AgyWindowsTray
     {
         private enum Verification { Match, Stale, Unavailable }
         private readonly Journal journal;
-        private readonly Dictionary<long, long> hidePending = new Dictionary<long, long>();
-        private static readonly long PendingGraceTicks = Stopwatch.Frequency; // 1 second grace for async SW_HIDE
+        // SW_HIDE is queued, not completed. Never retire an unseen hide on elapsed time.
+        private readonly HashSet<long> pending = new HashSet<long>();
+        private readonly HashSet<long> restoring = new HashSet<long>();
         internal bool HasEntries { get { return journal.Entries.Count > 0; } }
 
         internal Recovery(Journal journal)
         {
             this.journal = journal;
+            foreach (var entry in journal.Entries) pending.Add(entry.Window.Handle);
         }
 
-        internal void Hide(WindowIdentity window, Placement normal, Func<bool> trayReady, bool requireIconic)
+        internal IEnumerable<WindowIdentity> Hidden
+        {
+            get { return journal.Entries.Where(e => Verify(e) == Verification.Match).Select(e => e.Window); }
+        }
+
+        internal bool Owns(WindowIdentity window)
+        {
+            return journal.Entries.Any(e => e.Window.Matches(window) && Verify(e) == Verification.Match);
+        }
+
+        internal bool Hide(WindowIdentity window, Placement normal, Func<bool> trayReady, bool requireIconic)
         {
             if (journal.Entries.Count >= Journal.MaximumEntries ||
                 journal.Entries.Any(saved => saved.Window.Handle == window.Handle) ||
                 Windows.GetProp(window.Hwnd, Program.WindowMarker) != IntPtr.Zero ||
-                !normal.IsUsable || !CanHide(window, requireIconic) || !trayReady()) return;
+                !normal.IsUsable || !CanHide(window, requireIconic) || !trayReady()) return false;
             var entry = new RecoveryEntry { Window = window, Marker = NewMarker(), Placement = normal };
             var next = new List<RecoveryEntry>(journal.Entries) { entry };
             journal.Save(next);
@@ -207,88 +148,66 @@ namespace AgyWindowsTray
             if (CanHide(window, requireIconic) && Windows.SetProp(window.Hwnd, Program.WindowMarker, new IntPtr(entry.Marker)) &&
                 Verify(entry) == Verification.Match && trayReady() && Windows.ShowWindowAsync(window.Hwnd, 0))
             {
-                hidePending[window.Handle] = Stopwatch.GetTimestamp();
-                return;
+                pending.Add(window.Handle);
+                return true;
             }
             if (ClearMarker(entry)) Forget(entry);
+            return false;
         }
 
         internal void ReleaseStaleOrShown()
         {
-            if (!HasEntries)
-            {
-                hidePending.Clear();
-                return;
-            }
-            long now = Stopwatch.GetTimestamp();
+            if (!HasEntries) return;
             var remaining = new List<RecoveryEntry>();
-            foreach (RecoveryEntry entry in journal.Entries)
+            foreach (var entry in journal.Entries)
             {
-                if (!Windows.IsWindowVisible(entry.Window.Hwnd)) hidePending.Remove(entry.Window.Handle);
-                Verification verification = Verify(entry);
-                if (verification == Verification.Stale)
+                long key = entry.Window.Handle;
+                Verification check = Verify(entry);
+                if (check == Verification.Match)
                 {
-                    hidePending.Remove(entry.Window.Handle);
-                    continue;
+                    if (!Windows.IsWindowVisible(entry.Window.Hwnd)) pending.Remove(key);
+                    // A restore can overtake our observation of the hide. Only accept a
+                    // still-visible window after an explicit restore and a responsive UI.
+                    bool done = !pending.Contains(key) ||
+                        (restoring.Contains(key) && Windows.Responds(entry.Window.Hwnd));
+                    if (done && IsRestored(entry) && ClearMarker(entry)) check = Verification.Stale;
                 }
-                long pendingSince;
-                if (hidePending.TryGetValue(entry.Window.Handle, out pendingSince) && (now - pendingSince) < PendingGraceTicks)
-                {
-                    remaining.Add(entry);
-                    continue;
-                }
-                hidePending.Remove(entry.Window.Handle);
-                if (verification == Verification.Match && IsRestored(entry) && ClearMarker(entry)) continue;
-                remaining.Add(entry);
+                if (check != Verification.Stale) remaining.Add(entry);
+                else { pending.Remove(key); restoring.Remove(key); }
             }
             if (remaining.Count != journal.Entries.Count) journal.Save(remaining);
         }
 
+        // Non-blocking for the tray. Entries are released on the next observation.
+        internal WindowIdentity RequestRestore(WindowIdentity selected)
+        {
+            WindowIdentity last = null;
+            foreach (var entry in journal.Entries)
+            {
+                if (selected != null && !entry.Window.Matches(selected)) continue;
+                if (Verify(entry) != Verification.Match) continue;
+                if (!Windows.IsWindowVisible(entry.Window.Hwnd)) pending.Remove(entry.Window.Handle);
+                if (!Windows.QueueRestore(entry.Window.Hwnd, entry.Placement)) continue;
+                restoring.Add(entry.Window.Handle);
+                last = entry.Window;
+            }
+            return last;
+        }
+
         internal bool RestoreAll(bool activate, IEnumerable<WindowIdentity> fallbackWindows = null)
         {
-            IntPtr first = IntPtr.Zero;
-            if (HasEntries)
+            var target = RequestRestore(null);
+            var wait = Stopwatch.StartNew();
+            do
             {
-                var queued = new HashSet<long>();
-                foreach (RecoveryEntry entry in journal.Entries)
-                {
-                    hidePending.Remove(entry.Window.Handle);
-                    if (Verify(entry) == Verification.Match && Windows.QueueRestore(entry.Window.Hwnd, entry.Placement))
-                    {
-                        queued.Add(entry.Window.Handle);
-                        if (first == IntPtr.Zero) first = entry.Window.Hwnd;
-                    }
-                }
-
-                var wait = Stopwatch.StartNew();
-                while (queued.Count > 0 && wait.ElapsedMilliseconds < 1800)
-                {
-                    foreach (RecoveryEntry entry in journal.Entries)
-                        if (queued.Contains(entry.Window.Hwnd.ToInt64()) && (Verify(entry) != Verification.Match || IsRestored(entry)))
-                            queued.Remove(entry.Window.Handle);
-                    if (queued.Count > 0) Thread.Sleep(40);
-                }
                 ReleaseStaleOrShown();
-            }
-
+                if (!HasEntries || restoring.Count == 0) break;
+                Thread.Sleep(35);
+            } while (wait.ElapsedMilliseconds < 1800);
             if (activate)
             {
-                if (first == IntPtr.Zero && fallbackWindows != null)
-                {
-                    foreach (WindowIdentity window in fallbackWindows)
-                    {
-                        if (Windows.IsWindowVisible(window.Hwnd))
-                        {
-                            first = window.Hwnd;
-                            break;
-                        }
-                    }
-                }
-                if (first != IntPtr.Zero)
-                {
-                    if (Windows.IsIconic(first)) Windows.ShowWindowAsync(first, 9);
-                    Windows.SetForegroundWindow(first);
-                }
+                if (target == null && fallbackWindows != null) target = fallbackWindows.FirstOrDefault();
+                if (target != null) Windows.Activate(target);
             }
             return !HasEntries;
         }
@@ -329,7 +248,8 @@ namespace AgyWindowsTray
 
         private void Forget(RecoveryEntry entry)
         {
-            hidePending.Remove(entry.Window.Handle);
+            pending.Remove(entry.Window.Handle);
+            restoring.Remove(entry.Window.Handle);
             var next = new List<RecoveryEntry>(journal.Entries);
             next.Remove(entry);
             journal.Save(next);
@@ -346,7 +266,6 @@ namespace AgyWindowsTray
 
     internal sealed class MinimizeMonitor
     {
-        private readonly Targets targets;
         private readonly Recovery recovery;
         private bool hideOnMinimize;
         private Dictionary<long, Observation> observations = new Dictionary<long, Observation>();
@@ -359,9 +278,8 @@ namespace AgyWindowsTray
             internal Placement Placement;
         }
 
-        internal MinimizeMonitor(Targets targets, Recovery recovery, bool hideOnMinimize = true)
+        internal MinimizeMonitor(Recovery recovery, bool hideOnMinimize = true)
         {
-            this.targets = targets;
             this.recovery = recovery;
             this.hideOnMinimize = hideOnMinimize;
         }
@@ -386,12 +304,12 @@ namespace AgyWindowsTray
             return normal;
         }
 
-        internal void Poll(Func<bool> trayReady)
+        internal void Poll(Func<bool> trayReady, IEnumerable<WindowIdentity> windows)
         {
             recovery.ReleaseStaleOrShown();
             if (!hideOnMinimize) return;
             var current = new Dictionary<long, Observation>();
-            foreach (WindowIdentity window in targets.DesktopWindows())
+            foreach (WindowIdentity window in windows)
             {
                 if (Windows.IsIconic(window.Hwnd))
                 {

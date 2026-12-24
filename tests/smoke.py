@@ -1,6 +1,8 @@
 import ctypes as ct
 from ctypes import wintypes as w
 import json
+import queue
+import threading
 import shutil
 import struct
 import subprocess
@@ -113,8 +115,8 @@ def test(package, fixture_path, test_root):
     target = installed / "AgyWindowsTray.exe"
     failed = True
 
-    def start(arguments):
-        process = subprocess.Popen([str(arg) for arg in arguments])
+    def start(arguments, **kwargs):
+        process = subprocess.Popen([str(arg) for arg in arguments], **kwargs)
         processes.append(process)
         return process
 
@@ -122,9 +124,9 @@ def test(package, fixture_path, test_root):
         subprocess.run(["powershell.exe", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File",
                         str(script), "-Action", action, "-HomeDirectory", str(home)], check=True, timeout=20)
 
-    def launch_fixture(path, minimized=False):
-        process = start([path, FIXTURE_CAPTION] + (["minimized"] if minimized else []))
-        hwnd = wait_for(lambda: window_for(process, FIXTURE_CAPTION), "fixture window")
+    def launch_fixture(path, minimized=False, caption=FIXTURE_CAPTION):
+        process = start([path, caption] + (["minimized"] if minimized else []))
+        hwnd = wait_for(lambda: window_for(process, caption), "fixture window")
         wait_for(lambda: visible(hwnd) and iconic(hwnd) == minimized, "fixture placement")
         return process, hwnd
 
@@ -287,6 +289,78 @@ def test(package, fixture_path, test_root):
         wait_for(lambda: visible(hwnd) and not iconic(hwnd), "restore fixture before --hide-on-minimize override test")
         print("PASS persisted settings.json disables minimize-to-tray on startup", flush=True)
 
+        # Test the private sidecar protocol without connecting to a real browser.
+        second_title = "Antigravity Tray Fixture B"
+        second, other = launch_fixture(fixture_path, caption=second_title)
+        settings_file.write_text(json.dumps({"SchemaVersion": 2, "HideOnMinimize": False,
+                                            "RestoreRecent": True, "Notify": False}), encoding="utf-8")
+
+        def start_bridge(*flags):
+            child = start([target, "--home", home, "--antigravity-exe", fixture_path, "--sidecar", *flags],
+                          stdin=subprocess.PIPE, stdout=subprocess.PIPE, encoding="utf-8", bufsize=1)
+            lines = queue.Queue()
+
+            def read():
+                for line in child.stdout:
+                    lines.put(line.strip())
+
+            threading.Thread(target=read, daemon=True).start()
+            tray_hwnd = wait_for(lambda: window_for(child, TRAY_CAPTION), "bridge window")
+            wait_for(lambda: tray_exists(tray_hwnd), "bridge icon")
+
+            def send(item):
+                child.stdin.write(json.dumps(item) + "\n")
+                child.stdin.flush()
+
+            return child, tray_hwnd, lines, send
+
+        helper, tray, replies, send = start_bridge()
+        assert replies.get(timeout=4) == "on"
+        for key, caption in [(1, FIXTURE_CAPTION), (2, second_title)]:
+            send(dict(kind="status", id=key, title=caption, state="running", busy=True))
+            assert replies.get(timeout=4) == f"arm {key} 1"
+        send(dict(kind="close", id=3, seq=99))
+        assert replies.get(timeout=4) == "ack 3 99 0"
+        assert visible(hwnd) and visible(other)
+        for key in (1, 2):
+            send(dict(kind="close", id=key, seq=1))
+        assert {replies.get(timeout=6), replies.get(timeout=6)} == {"ack 1 1 1", "ack 2 1 1"}
+        assert not visible(hwnd) and not visible(other)
+        assert post(tray, 0x8001, 1, 0x202)
+        wait_for(lambda: visible(other) and not visible(hwnd), "only most recent restored")
+        time.sleep(0.65)
+        assert not visible(hwnd)
+        send(dict(kind="stop"))
+        assert helper.wait(timeout=8) == 0
+        assert visible(hwnd) and visible(other)
+        print("PASS two attributed closes, unknown target rejected, recent-only restore and clean stop", flush=True)
+
+        helper, tray, replies, send = start_bridge("--lightweight")
+        assert replies.get(timeout=4) == "off"
+        helper.stdin.close()
+        assert helper.wait(timeout=8) == 0
+        subprocess.run(["node", str(Path(__file__).with_name("bridge-smoke.mjs")), str(installed), str(home),
+                        str(fixture_path), FIXTURE_CAPTION, second_title], check=True, timeout=25)
+        assert visible(hwnd) and visible(other) and not get_property(hwnd, MARKER) and not get_property(other, MARKER)
+        print("PASS packaged Node launcher and native helper route two mocked CDP closes over real pipes", flush=True)
+        assert post(other, 0x10, 0, 0)
+        assert second.wait(timeout=6) == 0
+        print("PASS lightweight mode disables CDP and handles sidecar disconnect", flush=True)
+
+        settings_file.write_text(json.dumps({"SchemaVersion": 2, "HideOnMinimize": False, "HideAtStartup": True}), encoding="utf-8")
+        saved_settings = settings_file.read_bytes()
+        helper, tray = launch_tray()
+        wait_for(lambda: not visible(hwnd) and get_property(hwnd, MARKER), "startup hide")
+        extra = installed / "user-note.txt"
+        extra.write_text("keep", encoding="utf-8")
+        manage(package_manager, "Upgrade")
+        assert helper.wait(timeout=8) == 0 and visible(hwnd)
+        assert settings_file.read_bytes() == saved_settings and extra.read_text(encoding="utf-8") == "keep"
+        assert target.read_bytes() == (package / target.name).read_bytes()
+        extra.unlink()
+        print("PASS startup hide and upgrade restores windows, keeps settings and extra files", flush=True)
+
+        settings_file.write_text(json.dumps({"SchemaVersion": 1, "HideOnMinimize": False}), encoding="utf-8")
         helper, _ = launch_tray("--hide-on-minimize")
         time.sleep(0.8)
         minimize(hwnd)

@@ -1,38 +1,61 @@
 using System;
+using System.Collections.Generic;
+using System.Diagnostics;
 using System.Drawing;
 using System.IO;
-using System.Runtime.InteropServices;
+using System.Linq;
 using System.Threading;
 using System.Windows.Forms;
 
 namespace AgyWindowsTray
 {
-    internal sealed class Tray : ApplicationContext
+    internal sealed partial class Tray : ApplicationContext
     {
         private readonly Targets targets;
         private readonly MinimizeMonitor monitor;
         private readonly Recovery recovery;
         private readonly SettingsStore settings;
+        private SettingsFile options;
         private readonly EventWaitHandle stop;
         private readonly Control dispatcher = new Control();
         private readonly RegisteredWaitHandle hideWait;
         private readonly TrayWindow window;
-        private readonly System.Windows.Forms.Timer timer = new System.Windows.Forms.Timer { Interval = 250 };
+        private readonly WindowEvents events = new WindowEvents();
+        private readonly System.Windows.Forms.Timer timer = new System.Windows.Forms.Timer { Interval = 125 };
         private readonly ContextMenuStrip menu = new ContextMenuStrip();
         private readonly Icon appIcon;
-        private readonly Windows.HookProc mouseProc;
-        private readonly Windows.HookProc keyProc;
-        private IntPtr mouseHook, keyHook, pressedClose;
-        private bool interceptedF4, quitting;
+        private readonly Stopwatch time = Stopwatch.StartNew();
+        private readonly bool forceLight;
+        private readonly Bridge bridge;
+        private readonly PageMap pages = new PageMap();
+        private InputHooks hooks;
+        private List<WindowIdentity> visible = new List<WindowIdentity>();
+        private WindowIdentity activate, notification, recent;
+        private long nextCapture, nextScan, nextIcon, followUp, focusDeadline;
+        private bool startup, quitting, pulse, restart, bridgeActive;
+        private readonly Dictionary<int, PendingClose> closing = new Dictionary<int, PendingClose>();
 
-        internal Tray(Targets targets, MinimizeMonitor monitor, Recovery recovery, SettingsStore settings, EventWaitHandle stop, EventWaitHandle hide)
+        private sealed class PendingClose
+        {
+            internal WindowIdentity Window;
+            internal int Sequence;
+            internal long Deadline;
+        }
+        internal bool Restart { get { return restart; } }
+        private bool Light { get { return forceLight || options.Lightweight; } }
+        private static string T(string en, string zh) { return Program.Text(en, zh); }
+
+        internal Tray(Targets targets, MinimizeMonitor monitor, Recovery recovery, SettingsStore settings,
+            SettingsFile preferences, EventWaitHandle stop, EventWaitHandle hide, bool useBridge, bool lightweight)
         {
             this.targets = targets;
             this.monitor = monitor;
             this.recovery = recovery;
             this.settings = settings;
             this.stop = stop;
-
+            options = preferences;
+            forceLight = lightweight;
+            startup = options.HideAtStartup && !recovery.HasEntries;
             if (!String.IsNullOrEmpty(targets.PrimaryImagePath))
             {
                 try
@@ -47,201 +70,220 @@ namespace AgyWindowsTray
                 catch (System.ComponentModel.Win32Exception) { }
             }
 
-            var open = new ToolStripMenuItem(Program.Text("Open Antigravity", "打开 Antigravity"));
-            open.Click += delegate { Restore(); };
-            var hideOnMinimizeItem = new ToolStripMenuItem(Program.Text("Hide to tray on minimize", "最小化时隐藏到托盘"))
-            {
-                CheckOnClick = true,
-                Checked = monitor.HideOnMinimize
-            };
-            hideOnMinimizeItem.Click += delegate {
-                bool enabled = hideOnMinimizeItem.Checked;
-                monitor.SetHideOnMinimize(enabled);
-                try { this.settings.Save(enabled); }
-                catch (IOException) { }
-                catch (UnauthorizedAccessException) { }
-            };
-            var exitHelper = new ToolStripMenuItem(Program.Text("Exit tray helper", "退出托盘助手"));
-            exitHelper.Click += delegate { ExitThread(); };
-            var quitApp = new ToolStripMenuItem(Program.Text("Quit Antigravity", "退出 Antigravity"));
-            quitApp.Click += delegate { QuitAntigravity(); };
-            menu.Items.AddRange(new ToolStripItem[] {
-                open,
-                new ToolStripSeparator(),
-                hideOnMinimizeItem,
-                new ToolStripSeparator(),
-                exitHelper,
-                quitApp
-            });
-
             var unused = dispatcher.Handle;
-            mouseProc = OnMouse;
-            keyProc = OnKey;
             window = new TrayWindow(appIcon != null ? appIcon.Handle : SystemIcons.Application.Handle, Restore, Popup, ExitThread);
-            recovery.RestoreAll(false, targets.DesktopWindows());
-            EnsureHooks();
+            window.NotificationClick = delegate { if (notification != null) SelectWindow(notification); };
+            window.Resume = delegate { events.Dirty = true; Resume(); };
+            recovery.RequestRestore(null);
+            if (useBridge) bridge = new Bridge(report => Post(delegate { OnReport(report); }));
             if (hide != null)
-                hideWait = ThreadPool.RegisterWaitForSingleObject(hide, delegate { BeginHideForeground(); }, null, -1, false);
+                hideWait = ThreadPool.RegisterWaitForSingleObject(hide, delegate { Post(HideForeground); }, null, -1, false);
             timer.Tick += delegate { Tick(); };
             timer.Start();
         }
 
+        private void Post(Action callback)
+        {
+            try { dispatcher.BeginInvoke(new Action(delegate { if (!quitting) callback(); })); }
+            catch (InvalidOperationException) { }
+        }
+
+        private void SetBridge(bool enabled)
+        {
+            if (bridge == null) return;
+            bridgeActive = enabled;
+            if (!enabled) { pages.Clear(); closing.Clear(); notification = null; }
+            bridge.Send(enabled ? "on" : "off");
+        }
+
+        private void Resume()
+        {
+            RemoveHooks();
+            pages.Clear();
+            if (bridgeActive) bridge.Send("reconnect");
+            nextScan = 0;
+        }
+
         private void Tick()
         {
-            if (stop.WaitOne(0)) { ExitThread(); return; }
-            bool wasReady = window.Ready;
-            if (window.EnsureRegistered())
-            {
-                if (!wasReady || window.RegistrationChanged)
-                {
-                    monitor.Reset();
-                    window.RegistrationChanged = false;
-                }
-                EnsureHooks();
-                monitor.Poll(delegate { return window.Ready; });
-            }
-            else
-            {
-                monitor.Reset();
-                RemoveHooks();
-                if (recovery.HasEntries) recovery.RestoreAll(false, targets.DesktopWindows());
-            }
-        }
-
-        private void Restore()
-        {
-            recovery.RestoreAll(true, targets.DesktopWindows());
-            monitor.Reset();
-        }
-
-        private void QuitAntigravity()
-        {
             if (quitting) return;
-            quitting = true;
-            RemoveHooks();
-            recovery.RestoreAll(false, targets.DesktopWindows());
-            foreach (WindowIdentity desktop in targets.DesktopWindows())
-                Windows.PostMessage(desktop.Hwnd, Windows.WmClose, IntPtr.Zero, IntPtr.Zero);
-            ExitThread();
+            if (stop.WaitOne(0)) { ExitThread(); return; }
+            long now = time.ElapsedMilliseconds;
+            if (!window.EnsureRegistered())
+            {
+                if (bridgeActive) SetBridge(false);
+                RemoveHooks();
+                monitor.Reset();
+                if (recovery.HasEntries && now >= nextScan)
+                {
+                    recovery.RequestRestore(null);
+                    recovery.ReleaseStaleOrShown();
+                    nextScan = now + 1000;
+                }
+                return;
+            }
+            if (window.RegistrationChanged)
+            {
+                window.RegistrationChanged = false;
+                monitor.Reset();
+                ApplyOptions();
+                if (settings.LoadFailed) window.Notify(T("Settings unavailable. Using defaults.", "未能读取设置，已使用默认值。"));
+            }
+            if (events.Dirty || now >= nextScan || now < followUp)
+            {
+                events.Dirty = false;
+                Scan();
+                nextScan = now + (events.Available ? 2000 : 400);
+            }
+            else if (monitor.HideOnMinimize && visible.Count > 0 && now >= nextCapture)
+            {
+                // Sample placement on cached handles without a desktop-wide enumeration.
+                monitor.Poll(() => window.Ready, visible.Where(w => Windows.IsWindowVisible(w.Hwnd) && Automatic(w)));
+                nextCapture = now + 400;
+            }
+            CheckCloses(now);
+            if (activate != null)
+            {
+                if (Windows.IsWindowVisible(activate.Hwnd) && !Windows.IsIconic(activate.Hwnd))
+                {
+                    Windows.Activate(activate);
+                    activate = null;
+                }
+                else if (now > focusDeadline) activate = null;
+            }
+            if (now >= nextIcon)
+            {
+                pages.Expire();
+                UpdateIcon();
+                nextIcon = now + 1000;
+            }
         }
 
-        private void Popup()
+        private void Scan()
         {
-            Windows.SetForegroundWindow(window.Handle);
-            menu.Show(Cursor.Position);
-            Windows.PostMessage(window.Handle, Windows.WmNull, IntPtr.Zero, IntPtr.Zero);
+            visible = targets.DesktopWindows();
+            var foreground = Windows.GetForegroundWindow();
+            var active = visible.FirstOrDefault(w => w.Hwnd == foreground);
+            if (active != null) recent = active;
+            monitor.Poll(() => window.Ready, visible.Where(Automatic));
+            if (startup && visible.Count > 0 && (Light || !options.OnlyWhenBusy || pages.Count > 0))
+            {
+                startup = false;
+                foreach (var item in visible.Where(w => !Windows.IsIconic(w.Hwnd) && Automatic(w))) Hide(item);
+            }
+            RefreshHooks();
         }
 
-        private void EnsureHooks()
+        private bool Automatic(WindowIdentity item)
         {
-            if (quitting || !window.Ready) return;
-            IntPtr module = Windows.GetModuleHandle(null);
-            if (mouseHook == IntPtr.Zero) mouseHook = Windows.SetWindowsHookEx(Windows.WhMouseLl, mouseProc, module, 0);
-            if (keyHook == IntPtr.Zero) keyHook = Windows.SetWindowsHookEx(Windows.WhKeyboardLl, keyProc, module, 0);
+            if (Light || !options.OnlyWhenBusy) return true;
+            var page = pages.For(item);
+            return page != null && page.Report.busy;
         }
 
         private void RemoveHooks()
         {
-            if (mouseHook != IntPtr.Zero) Windows.UnhookWindowsHookEx(mouseHook);
-            if (keyHook != IntPtr.Zero) Windows.UnhookWindowsHookEx(keyHook);
-            mouseHook = IntPtr.Zero;
-            keyHook = IntPtr.Zero;
-            pressedClose = IntPtr.Zero;
-            interceptedF4 = false;
+            if (hooks != null) { hooks.Dispose(); hooks = null; }
         }
 
-        private void BeginHideForeground()
+        private void RefreshHooks()
         {
-            if (quitting || !dispatcher.IsHandleCreated) return;
-            try
+            if (quitting || Light || visible.Count == 0 || !window.Ready || (!options.HideOnClose && !options.HideOnAltF4))
             {
-                dispatcher.BeginInvoke(new Action(delegate {
-                    if (quitting || !window.Ready) return;
-                    WindowIdentity identity;
-                    IntPtr hwnd = Windows.GetForegroundWindow();
-                    if (!targets.IsTargetWindow(hwnd, out identity))
-                    {
-                        var visible = targets.DesktopWindows();
-                        if (visible.Count != 1) return;
-                        hwnd = visible[0].Hwnd;
-                        identity = visible[0];
-                    }
-                    Placement normal = MinimizeMonitor.CaptureNormalPlacement(hwnd);
-                    if (normal.IsUsable) recovery.Hide(identity, normal, delegate { return window.Ready; }, false);
-                }));
+                RemoveHooks();
+                return;
             }
-            catch (InvalidOperationException) { }
+            if (hooks == null)
+                hooks = new InputHooks(options.HideOnClose, options.HideOnAltF4,
+                    item => Post(delegate { if (!Light && Automatic(item)) Hide(item); }));
+            hooks.Observe(visible.Where(Automatic));
         }
 
-        private void BeginHideActive(IntPtr hwnd)
+        private void ApplyOptions()
         {
-            if (quitting || hwnd == IntPtr.Zero || !dispatcher.IsHandleCreated) return;
-            try
-            {
-                dispatcher.BeginInvoke(new Action(delegate {
-                    if (quitting || !window.Ready) return;
-                    WindowIdentity identity;
-                    if (!targets.IsTargetWindow(hwnd, out identity)) return;
-                    Placement normal = MinimizeMonitor.CaptureNormalPlacement(hwnd);
-                    if (normal.IsUsable) recovery.Hide(identity, normal, delegate { return window.Ready; }, false);
-                }));
-            }
-            catch (InvalidOperationException) { }
+            RemoveHooks();
+            if (!window.SetShortcut(options.Hotkey))
+                window.Notify(T("Ctrl+Alt+A is already in use.", "Ctrl+Alt+A 已被占用。"));
+            SetBridge(!Light && window.Ready);
+            if (bridgeActive && !options.HideOnClose) bridge.Send("disarm");
+            monitor.Reset();
+            events.Dirty = true;
+            followUp = time.ElapsedMilliseconds + 500;
         }
 
-        private IntPtr OnKey(int code, IntPtr message, IntPtr data)
+        private void HideForeground()
         {
-            if (code >= 0 && !quitting && window.Ready && Marshal.ReadInt32(data) == Windows.VkF4)
-            {
-                int msg = message.ToInt32();
-                if (interceptedF4)
-                {
-                    if (msg == Windows.WmKeyUp || msg == Windows.WmSysKeyUp) interceptedF4 = false;
-                    return new IntPtr(1);
-                }
-                WindowIdentity identity;
-                IntPtr foreground = Windows.GetForegroundWindow();
-                if ((msg == Windows.WmKeyDown || msg == Windows.WmSysKeyDown) &&
-                    (Marshal.ReadInt32(data, 8) & Windows.LlkhfAltDown) != 0 &&
-                    Windows.IsWindowEnabled(foreground) && targets.IsTargetWindow(foreground, out identity))
-                {
-                    interceptedF4 = true;
-                    BeginHideActive(foreground);
-                    return new IntPtr(1);
-                }
-            }
-            return Windows.CallNextHookEx(keyHook, code, message, data);
+            var candidates = targets.DesktopWindows();
+            var front = Windows.GetForegroundWindow();
+            var item = candidates.FirstOrDefault(w => w.Hwnd == front);
+            if (item == null && candidates.Count == 1) item = candidates[0];
+            if (item != null) Hide(item);
         }
 
-        private IntPtr OnMouse(int code, IntPtr message, IntPtr data)
+        private bool Hide(WindowIdentity item)
         {
-            int msg = message.ToInt32();
-            if (code >= 0 && !quitting && window.Ready && (msg == Windows.WmLeftDown || msg == Windows.WmLeftUp))
+            WindowIdentity actual;
+            if (quitting || !window.Ready || !targets.IsTargetWindow(item.Hwnd, out actual) ||
+                !item.Matches(actual) || !Windows.IsWindowVisible(item.Hwnd)) return false;
+            var placement = MinimizeMonitor.CaptureNormalPlacement(item.Hwnd);
+            if (!recovery.Hide(item, placement, () => window.Ready, false)) return false;
+            followUp = time.ElapsedMilliseconds + 600;
+            nextIcon = 0;
+            return true;
+        }
+
+        private void Restore()
+        {
+            RestoreWindows(options.RestoreRecent ? recovery.Hidden.LastOrDefault() : null);
+        }
+
+        private void SelectWindow(WindowIdentity item)
+        {
+            if (!Windows.Same(item)) return;
+            if (recovery.Owns(item)) RestoreWindows(item);
+            else if (Windows.IsWindowVisible(item.Hwnd)) Windows.Activate(item);
+        }
+
+        private void RestoreWindows(WindowIdentity selected)
+        {
+            var chosen = recovery.RequestRestore(selected);
+            if (chosen != null)
             {
-                var point = (Windows.Point)Marshal.PtrToStructure(data, typeof(Windows.Point));
-                IntPtr hwnd = Windows.GetAncestor(Windows.WindowFromPoint(point), 2);
-                IntPtr previous = pressedClose;
-                pressedClose = IntPtr.Zero;
-                WindowIdentity identity;
-                if (msg == Windows.WmLeftDown && hwnd != IntPtr.Zero && Windows.IsWindowEnabled(hwnd) &&
-                    targets.IsTargetWindow(hwnd, out identity) && Windows.IsCloseButton(hwnd, point))
-                {
-                    pressedClose = hwnd;
-                    return new IntPtr(1);
-                }
-                if (msg == Windows.WmLeftUp && previous != IntPtr.Zero)
-                {
-                    if (previous == hwnd && Windows.IsCloseButton(hwnd, point)) BeginHideActive(hwnd);
-                    return new IntPtr(1);
-                }
+                activate = chosen;
+                focusDeadline = time.ElapsedMilliseconds + 2200;
             }
-            return Windows.CallNextHookEx(mouseHook, code, message, data);
+            else if (selected == null && !recovery.HasEntries)
+            {
+                var candidates = targets.DesktopWindows();
+                var first = candidates.FirstOrDefault(w => recent != null && recent.Matches(w)) ?? candidates.FirstOrDefault();
+                if (first != null) Windows.Activate(first);
+            }
+            monitor.Reset();
+            followUp = time.ElapsedMilliseconds + 650;
+            nextIcon = 0;
+        }
+
+        private void QuitAntigravity()
+        {
+            RemoveHooks();
+            SetBridge(false);
+            if (!recovery.RestoreAll(false))
+            {
+                ApplyOptions();
+                window.Notify(T("Could not restore every window. Quit cancelled.", "仍有窗口待恢复，已取消退出。"));
+                return;
+            }
+            foreach (var item in targets.DesktopWindows())
+                if (Windows.Same(item)) Windows.PostMessage(item.Hwnd, Windows.WmClose, IntPtr.Zero, IntPtr.Zero);
+            ExitThread();
         }
 
         protected override void ExitThreadCore()
         {
+            quitting = true;
             timer.Stop();
             RemoveHooks();
+            SetBridge(false);
             base.ExitThreadCore();
         }
 
@@ -249,8 +291,11 @@ namespace AgyWindowsTray
         {
             if (disposing)
             {
+                quitting = true;
                 if (hideWait != null) hideWait.Unregister(null);
                 RemoveHooks();
+                events.Dispose();
+                if (bridge != null) bridge.Dispose();
                 timer.Dispose();
                 menu.Dispose();
                 window.Dispose();
@@ -258,84 +303,6 @@ namespace AgyWindowsTray
                 dispatcher.Dispose();
             }
             base.Dispose(disposing);
-        }
-
-        private sealed class TrayWindow : NativeWindow, IDisposable
-        {
-            private const uint NotificationFlags = 1 | 2 | 4; // message, icon, tooltip
-            private readonly uint taskbarCreated = Windows.RegisterWindowMessage("TaskbarCreated");
-            private readonly Action restore, popup, exit;
-            private Windows.NotifyData icon;
-            private IntPtr shell;
-            private uint shellPid;
-            private bool registered;
-            internal bool RegistrationChanged;
-
-            internal TrayWindow(IntPtr iconHandle, Action restore, Action popup, Action exit)
-            {
-                this.restore = restore;
-                this.popup = popup;
-                this.exit = exit;
-                // TaskbarCreated is broadcast to top-level windows.
-                CreateHandle(new CreateParams { Caption = Program.Caption, ExStyle = 0x80 });
-                icon = new Windows.NotifyData {
-                    Size = (uint)Marshal.SizeOf(typeof(Windows.NotifyData)), Window = Handle, Id = 1,
-                    Flags = NotificationFlags, Message = Windows.WmTray, Icon = iconHandle,
-                    Tip = Program.Caption
-                };
-            }
-
-            internal bool Ready
-            {
-                get
-                {
-                    uint pid;
-                    return registered && Windows.FindWindow("Shell_TrayWnd", null) == shell &&
-                        Windows.GetWindowThreadProcessId(shell, out pid) != 0 && pid == shellPid;
-                }
-            }
-
-            internal bool EnsureRegistered()
-            {
-                if (Ready) return true;
-                registered = false;
-                shell = Windows.FindWindow("Shell_TrayWnd", null);
-                if (shell == IntPtr.Zero || Windows.GetWindowThreadProcessId(shell, out shellPid) == 0) return false;
-                registered = Windows.Shell_NotifyIcon(Windows.NimAdd, ref icon);
-                if (registered) RegistrationChanged = true;
-                return Ready;
-            }
-
-            protected override void WndProc(ref Message message)
-            {
-                if (taskbarCreated != 0 && (uint)message.Msg == taskbarCreated)
-                {
-                    registered = false;
-                    EnsureRegistered();
-                    return;
-                }
-                switch ((uint)message.Msg)
-                {
-                    case Windows.WmTray:
-                        if (message.WParam.ToInt64() == 1)
-                        {
-                            long eventId = message.LParam.ToInt64();
-                            if (eventId == Windows.WmLeftUp || eventId == Windows.WmLeftDblClk) restore();
-                            if (eventId == Windows.WmRightUp) popup();
-                        }
-                        return;
-                    case Windows.WmClose:
-                        exit();
-                        return;
-                    default: base.WndProc(ref message); return;
-                }
-            }
-
-            public void Dispose()
-            {
-                Windows.Shell_NotifyIcon(Windows.NimDelete, ref icon);
-                DestroyHandle();
-            }
         }
     }
 }

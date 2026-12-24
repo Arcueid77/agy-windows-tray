@@ -6,12 +6,12 @@
   "releasesUrl": "https://github.com/Arcueid77/agy-windows-tray/releases",
   "category": "extension",
   "summary": {
-    "zh-CN": "Windows x64 托盘助手：随客户端自动启动，支持最小化/关闭/Alt+F4 隐藏原窗口并秒级恢复，无需重新初始化页面。",
-    "en": "Windows x64 tray companion for Antigravity: auto-starts with the app, hides windows on minimize/close/Alt+F4, and restores them instantly without reloading."
+    "zh-CN": "Windows x64 托盘助手，可按窗口隐藏和恢复 Antigravity，显示任务状态与未读数，支持轻量模式。",
+    "en": "Windows x64 tray companion with per-window restore, task status, unread counts and a lightweight mode."
   },
   "riskNote": {
-    "zh-CN": "社区独立维护。通过 Sidecar 随客户端启动或手动运行，以普通用户权限使用 Win32 与本机 127.0.0.1 CDP 拦截关闭/最小化并管理已核验窗口，仅写本插件恢复记录，零外部网络访问。",
-    "en": "Independently maintained by the community. Launched via Sidecar with Antigravity or manually, it uses standard-user Win32 and local 127.0.0.1 CDP to hide/restore verified windows, writes only its own recovery journal, and makes zero outbound network requests."
+    "zh-CN": "社区独立维护。可通过 Sidecar 随客户端启动，按设置使用 Win32 键鼠钩子、快捷键及本机 CDP（127.0.0.1）处理窗口和状态。仅写本插件的恢复记录和偏好设置，不访问外部网络。轻量模式停用键鼠钩子与 CDP。",
+    "en": "Community maintained. Optionally starts with the client via Sidecar. Uses Win32 input hooks, an optional shortcut and local CDP (127.0.0.1) for window controls and status. Only writes recovery records and preferences. No outbound traffic. Lightweight mode disables input hooks and CDP."
   },
   "legacyCompatible": false,
   "recommendedNaming": "agy-powertools-mods-*"
