@@ -1,7 +1,7 @@
 {
   "name": "agy-powertools-mods-windows-tray",
   "displayName": "Antigravity Windows Tray",
-  "version": "2.0.0",
+  "version": "2.0.1",
   "author": "Arcueid77",
   "description": "Windows tray companion for Antigravity with per-window restore, opt-in shortcuts, local task status and notifications."
 }

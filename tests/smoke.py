@@ -30,6 +30,7 @@ def bind(library, name, result, *params):
 
 enum_windows = bind(USER, "EnumWindows", w.BOOL, ENUM, w.LPARAM)
 window_text = bind(USER, "GetWindowTextW", ct.c_int, w.HWND, w.LPWSTR, ct.c_int)
+set_window_text = bind(USER, "SetWindowTextW", w.BOOL, w.HWND, w.LPCWSTR)
 window_thread = bind(USER, "GetWindowThreadProcessId", w.DWORD, w.HWND, ct.POINTER(w.DWORD))
 show_window = bind(USER, "ShowWindowAsync", w.BOOL, w.HWND, ct.c_int)
 visible = bind(USER, "IsWindowVisible", w.BOOL, w.HWND)
@@ -290,7 +291,9 @@ def test(package, fixture_path, test_root):
         print("PASS persisted settings.json disables minimize-to-tray on startup", flush=True)
 
         # Test the private sidecar protocol without connecting to a real browser.
-        second_title = "Antigravity Tray Fixture B"
+        # Antigravity 2.43.1 truncates the Win32 caption but the renderer sends its full title.
+        second_title = "(1) 检查本地插件更新 - workspace ..."
+        second_page_title = "(1) 检查本地插件更新 - workspace - Antigravity"
         second, other = launch_fixture(fixture_path, caption=second_title)
         settings_file.write_text(json.dumps({"SchemaVersion": 2, "HideOnMinimize": False,
                                             "RestoreRecent": True, "Notify": False}), encoding="utf-8")
@@ -316,12 +319,21 @@ def test(package, fixture_path, test_root):
 
         helper, tray, replies, send = start_bridge()
         assert replies.get(timeout=4) == "on"
-        for key, caption in [(1, FIXTURE_CAPTION), (2, second_title)]:
+        for key, caption in [(1, FIXTURE_CAPTION), (2, second_page_title)]:
             send(dict(kind="status", id=key, title=caption, state="running", busy=True))
             assert replies.get(timeout=4) == f"arm {key} 1"
         send(dict(kind="close", id=3, seq=99))
         assert replies.get(timeout=4) == "ack 3 99 0"
         assert visible(hwnd) and visible(other)
+        # Simulate a navigation between polls, then a legitimate unread-count change.
+        assert set_window_text(other, "Different conversation - ...")
+        send(dict(kind="close", id=2, seq=98))
+        assert replies.get(timeout=4) == "ack 2 98 0"
+        assert visible(hwnd) and visible(other)
+        assert set_window_text(other, second_title)
+        send(dict(kind="status", id=2, title=second_page_title, state="running", busy=True))
+        assert replies.get(timeout=4) == "arm 2 1"
+        assert set_window_text(other, "检查本地插件更新 - workspace - An…")
         for key in (1, 2):
             send(dict(kind="close", id=key, seq=1))
         assert {replies.get(timeout=6), replies.get(timeout=6)} == {"ack 1 1 1", "ack 2 1 1"}
@@ -333,14 +345,14 @@ def test(package, fixture_path, test_root):
         send(dict(kind="stop"))
         assert helper.wait(timeout=8) == 0
         assert visible(hwnd) and visible(other)
-        print("PASS two attributed closes, unknown target rejected, recent-only restore and clean stop", flush=True)
+        print("PASS two attributed closes, truncated title changed after arm, stale/unknown targets rejected, recent-only restore and clean stop", flush=True)
 
         helper, tray, replies, send = start_bridge("--lightweight")
         assert replies.get(timeout=4) == "off"
         helper.stdin.close()
         assert helper.wait(timeout=8) == 0
         subprocess.run(["node", str(Path(__file__).with_name("bridge-smoke.mjs")), str(installed), str(home),
-                        str(fixture_path), FIXTURE_CAPTION, second_title], check=True, timeout=25)
+                        str(fixture_path), FIXTURE_CAPTION, second_page_title], check=True, timeout=25)
         assert visible(hwnd) and visible(other) and not get_property(hwnd, MARKER) and not get_property(other, MARKER)
         print("PASS packaged Node launcher and native helper route two mocked CDP closes over real pipes", flush=True)
         assert post(other, 0x10, 0, 0)

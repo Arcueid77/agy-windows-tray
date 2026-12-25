@@ -127,6 +127,29 @@ namespace AgyWindowsTray
             return Regex.Replace((title ?? "").Trim(), @"^\(\d+\)\s*", "");
         }
 
+        internal static bool TitlesMatch(string windowTitle, string pageTitle)
+        {
+            bool exact;
+            return TitlesMatch(windowTitle, pageTitle, out exact);
+        }
+
+        private static bool TitlesMatch(string windowTitle, string pageTitle, out bool exact)
+        {
+            string caption = Normalize(windowTitle);
+            string page = Normalize(pageTitle);
+            exact = caption.Length != 0 && caption == page;
+            if (exact) return true;
+
+            // Antigravity can shorten the native caption while leaving document.title intact.
+            // Never infer a match from a bare prefix or a shortened page title.
+            int suffix = caption.EndsWith("...", StringComparison.Ordinal) ? 3 :
+                caption.EndsWith("\u2026", StringComparison.Ordinal) ? 1 : 0;
+            if (suffix == 0) return false;
+            string prefix = caption.Substring(0, caption.Length - suffix).TrimEnd();
+            return prefix.Length >= 8 && page.Length > prefix.Length &&
+                page.StartsWith(prefix, StringComparison.Ordinal);
+        }
+
         internal static int UnreadFrom(string title)
         {
             var match = Regex.Match(title ?? "", @"^\((\d{1,6})\)\s*");
@@ -137,9 +160,16 @@ namespace AgyWindowsTray
         {
             if (next.id <= 0 || next.title == null || next.title.Length > 511) return null;
             var previous = Find(next.id);
-            string text = Normalize(next.title);
-            if (text.Length == 0) return null;
-            var matches = windows.Where(w => Normalize(Windows.Title(w.Hwnd)) == text).ToList();
+            if (Normalize(next.title).Length == 0) return null;
+            var matches = new List<WindowIdentity>();
+            var complete = new List<WindowIdentity>();
+            foreach (var window in windows)
+            {
+                bool exact;
+                if (!TitlesMatch(Windows.Title(window.Hwnd), next.title, out exact)) continue;
+                matches.Add(window);
+                if (exact) complete.Add(window);
+            }
             WindowIdentity target = null;
             if (previous != null)
                 target = matches.FirstOrDefault(w => previous.Window.Matches(w));
@@ -149,9 +179,15 @@ namespace AgyWindowsTray
                 // Do not steal another window whose old title happens to match.
                 return null;
             }
+            // Retain a verified binding or a focused foreground window even when
+            // a second window has the same prefix. Otherwise prefer a full match.
+            if (target == null && next.focused && matches.Count > 1)
+            {
+                IntPtr foreground = Windows.GetForegroundWindow();
+                target = matches.FirstOrDefault(w => w.Hwnd == foreground);
+            }
+            if (target == null && complete.Count == 1) target = complete[0];
             if (target == null && matches.Count == 1) target = matches[0];
-            if (target == null && next.focused)
-                target = matches.FirstOrDefault(w => w.Hwnd == Windows.GetForegroundWindow());
             if (target == null || !Windows.Same(target)) { Remove(next.id); return null; }
             var owner = For(target);
             if (owner != null && owner.Report.id != next.id) { Remove(next.id); return null; }

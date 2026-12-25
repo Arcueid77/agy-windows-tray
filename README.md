@@ -1,6 +1,6 @@
 # Antigravity Windows Tray
 
-[下载 Windows x64 版](https://github.com/Arcueid77/agy-windows-tray/releases/latest) · [English](#english) · [v2.0 更新记录](releases/v2.0.md)
+[下载 Windows x64 版](https://github.com/Arcueid77/agy-windows-tray/releases/latest) · [English](#english) · [v2.0.1 更新记录](releases/v2.0.1.md)
 
 把 Antigravity 原窗口收进系统托盘，返回时无需重新加载页面。单击托盘图标恢复窗口，右键可选择项目或查看任务状态。任务本身的运行与保留由客户端负责。
 
@@ -41,7 +41,9 @@
 
 悬停显示隐藏窗口数、未读数与助手运行时间。多个窗口可能反映同一个账户的未读总数，因此取最大值。首次连接和切换页面只建立基线。后台状态变化可触发 Windows 通知，点击通知返回相关窗口。Windows 通知设置会影响提醒是否显示。
 
-状态来自 Powertools 的运行列表、执行状态和未读计数。缺少接口时从窗口标题读取 `(N)`，没有可信信号时显示“仅窗口”。任务结束不代表执行成功。手动运行 EXE 不提供页面桥接。自绘关闭按钮需要 Sidecar，页面无法唯一匹配或桥接失效时，按钮可能按客户端默认方式关闭窗口。
+状态来自 Powertools 的运行列表、执行状态和未读计数。缺少接口时从窗口标题读取 `(N)`，没有可信信号时显示“仅窗口”。任务结束不代表执行成功。
+
+自绘关闭按钮需要 Sidecar，单独运行 EXE 不提供页面桥接。助手能识别以 `...` 或 `…` 截断的窗口标题。多个窗口的标题开头相同时，助手会结合先前的窗口关联和前台焦点判断。无法确认目标或桥接失效时，按钮可能按客户端默认方式关闭窗口。
 
 ## 恢复与卸载
 

@@ -20,7 +20,7 @@ namespace AgyWindowsTray
             if (data.kind == "close")
             {
                 bool ok = old != null && data.seq > 0 && options.HideOnClose && !closing.ContainsKey(data.id) &&
-                    Automatic(old.Window) && PageMap.Normalize(Windows.Title(old.Window.Hwnd)) == PageMap.Normalize(old.Report.title) &&
+                    Automatic(old.Window) && PageMap.TitlesMatch(Windows.Title(old.Window.Hwnd), old.Report.title) &&
                     Hide(old.Window);
                 if (ok)
                     closing[data.id] = new PendingClose { Window = old.Window, Sequence = data.seq, Deadline = time.ElapsedMilliseconds + 2400 };

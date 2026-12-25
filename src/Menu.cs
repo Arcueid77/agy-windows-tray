@@ -101,9 +101,10 @@ namespace AgyWindowsTray
         private void Diagnostics()
         {
             string health = hooks == null ? T("Off", "关闭") : hooks.Healthy ? T("Active", "已启用") : T("Unavailable", "不可用");
-            string text = String.Format(T(
-                "v2.0 · {0} min\nVisible {1} · Recovery records {2}\nWindow events {3} · Input hooks {4}\nSidecar {5} · Matched pages {6}\nShortcut {7} · Settings loaded {8}\nClient found {9}",
-                "v2.0 · 已运行 {0} 分钟\n可见窗口 {1} · 待恢复 {2}\n窗口事件 {3} · 键鼠钩子 {4}\n本机桥接 {5} · 已匹配页面 {6}\n快捷键 {7} · 设置读取正常 {8}\n检测到客户端 {9}"),
+            string version = typeof(Tray).Assembly.GetName().Version.ToString(3);
+            string text = "v" + version + " · " + String.Format(T(
+                "{0} min\nVisible {1} · Recovery records {2}\nWindow events {3} · Input hooks {4}\nSidecar {5} · Matched pages {6}\nShortcut {7} · Settings loaded {8}\nClient found {9}",
+                "已运行 {0} 分钟\n可见窗口 {1} · 待恢复 {2}\n窗口事件 {3} · 键鼠钩子 {4}\n本机桥接 {5} · 已匹配页面 {6}\n快捷键 {7} · 设置读取正常 {8}\n检测到客户端 {9}"),
                 (long)time.Elapsed.TotalMinutes, visible.Count, recovery.Hidden.Count(), events.Available,
                 health, bridgeActive, pages.Count, window.Shortcut, !settings.LoadFailed, targets.PrimaryImagePath != null);
             MessageBox.Show(text, Program.Caption, MessageBoxButtons.OK, MessageBoxIcon.Information);

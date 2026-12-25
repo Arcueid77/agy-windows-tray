@@ -59,6 +59,7 @@ namespace AgyWindowsTray
             {
                 BindDesktop();
                 CheckPreferences();
+                CheckCaptionMapping();
                 foreach (int delay in new[] { 100, 1300, 1300 })
                 {
                     ready.Reset();
@@ -107,6 +108,59 @@ namespace AgyWindowsTray
             if (Tray.Transition(running, running) != null || Tray.Transition(running, new Report { state = "waiting" }) == null ||
                 Tray.Transition(running, new Report { state = "unknown" }) != null) throw new Exception("Notification transitions");
             Console.WriteLine("PASS settings migration, corruption fallback and transitions");
+        }
+
+        private static void CheckCaptionMapping()
+        {
+            const string full = "检查本地插件更新 - workspace - Antigravity";
+            const string shortTitle = "(1) 检查本地插件更新 - workspace ...";
+            if (!PageMap.TitlesMatch(full, "(1) " + full) ||
+                !PageMap.TitlesMatch(shortTitle, full) ||
+                !PageMap.TitlesMatch("检查本地插件更新 - workspace - An...", full) ||
+                !PageMap.TitlesMatch("检查本地插件更新 - workspace - An…", full))
+                throw new Exception("Close recheck rejected a matching window");
+            if (PageMap.TitlesMatch("", "") || PageMap.TitlesMatch(null, full) ||
+                PageMap.TitlesMatch("(1) ...", full) || PageMap.TitlesMatch("检查本地...", full) ||
+                PageMap.TitlesMatch("检查本地插件更新", full) || PageMap.TitlesMatch(full, shortTitle) ||
+                PageMap.TitlesMatch("检查本地插件更新 - other...", full) ||
+                PageMap.TitlesMatch(shortTitle, "检查本地插件更新 - workspace") ||
+                PageMap.TitlesMatch("Workspace...", "workspace - Antigravity"))
+                throw new Exception("Close recheck accepted an unrelated or incomplete title");
+            // These windows belong to this thread on the private test desktop.
+            var first = CreateWindowEx(0, "STATIC", shortTitle, 0, 0, 0, 1, 1,
+                IntPtr.Zero, IntPtr.Zero, IntPtr.Zero, IntPtr.Zero);
+            var second = CreateWindowEx(0, "STATIC", full, 0, 0, 0, 1, 1,
+                IntPtr.Zero, IntPtr.Zero, IntPtr.Zero, IntPtr.Zero);
+            try
+            {
+                WindowIdentity a, b;
+                if (!Windows.TryReadIdentity(first, out a) || !Windows.TryReadIdentity(second, out b))
+                    throw new Exception("Caption fixture setup");
+                var pages = new PageMap();
+                var report = new Report { id = 1, title = "(2) " + full };
+                var page = pages.Update(report, new[] { a });
+                if (page == null || !page.Window.Matches(a)) throw new Exception("Truncated caption was not armed");
+                if (pages.Update(new Report { id = 2, title = full }, new[] { a }) != null)
+                    throw new Exception("A second page stole an owned window");
+                page = pages.Update(report, new[] { b, a });
+                if (page == null || !page.Window.Matches(a)) throw new Exception("A new window displaced an existing binding");
+                pages.Clear();
+                page = pages.Update(report, new[] { a, b });
+                if (page == null || !page.Window.Matches(b)) throw new Exception("Exact caption must take priority");
+                pages.Clear();
+                if (!SetWindowText(second, "检查本地插件更新 - workspace - An…"))
+                    throw new Exception("Could not change the test caption");
+                if (pages.Update(report, new[] { a, b }) != null)
+                    throw new Exception("Ambiguous caption picked a window without focus");
+                if (pages.Update(report, new[] { b }) == null)
+                    throw new Exception("Single ellipsis was not recognized");
+                Console.WriteLine("PASS truncated Win32 titles, unread counts, exact preference, ownership and collisions");
+            }
+            finally
+            {
+                if (first != IntPtr.Zero) DestroyWindow(first);
+                if (second != IntPtr.Zero) DestroyWindow(second);
+            }
         }
 
         private static void CheckDelay(int delay)
@@ -201,5 +255,6 @@ namespace AgyWindowsTray
             IntPtr wparam, IntPtr lparam);
         [DllImport("user32.dll")] private static extern bool ShowWindow(IntPtr hwnd, int command);
         [DllImport("user32.dll")] private static extern bool DestroyWindow(IntPtr hwnd);
+        [DllImport("user32.dll", CharSet = CharSet.Unicode)] private static extern bool SetWindowText(IntPtr hwnd, string text);
     }
 }
