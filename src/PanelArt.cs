@@ -100,6 +100,7 @@ namespace AgyWindowsTray
     {
         private static readonly string Family = Program.Chinese ? "Microsoft YaHei UI" : "Segoe UI";
         internal readonly Font Brand = new Font("Segoe UI Semibold", 17.5f, FontStyle.Regular, GraphicsUnit.Pixel);
+        internal readonly Font SettingsTitle = new Font(Program.Chinese ? Family : "Segoe UI Semibold", 17.5f, FontStyle.Regular, GraphicsUnit.Pixel);
         internal readonly Font Title = new Font(Program.Chinese ? Family : "Segoe UI Semibold", 14.5f, FontStyle.Regular, GraphicsUnit.Pixel);
         internal readonly Font Body = new Font(Family, 14, FontStyle.Regular, GraphicsUnit.Pixel);
         internal readonly Font Small = new Font(Family, 12.5f, FontStyle.Regular, GraphicsUnit.Pixel);
@@ -131,17 +132,21 @@ namespace AgyWindowsTray
             using (var brush = new SolidBrush(color)) g.FillPath(brush, path);
         }
 
-        internal static void Label(Graphics g, string text, Font font, Color color,
+        private readonly PanelText renderer = new PanelText();
+
+        internal void Label(Graphics g, string text, Font font, Color color,
             float x, float y, float w, float h, StringAlignment align = StringAlignment.Near)
         {
-            if (w <= 0 || String.IsNullOrEmpty(text)) return;
+            if (w <= 0 || h <= 0 || String.IsNullOrEmpty(text)) return;
+            var bounds = new RectangleF(x, y, w, h);
+            if (renderer.TryDraw(g, text, font, color, bounds, align)) return;
             using (var brush = new SolidBrush(color))
             using (var format = new StringFormat(StringFormatFlags.NoWrap))
             {
                 format.Trimming = StringTrimming.EllipsisCharacter;
                 format.LineAlignment = StringAlignment.Center;
                 format.Alignment = align;
-                g.DrawString(text, font, brush, new RectangleF(x, y, w, h), format);
+                g.DrawString(text, font, brush, bounds, format);
             }
         }
 
@@ -253,7 +258,9 @@ namespace AgyWindowsTray
 
         public void Dispose()
         {
+            renderer.Dispose();
             Brand.Dispose();
+            SettingsTitle.Dispose();
             Title.Dispose();
             Body.Dispose();
             Small.Dispose();

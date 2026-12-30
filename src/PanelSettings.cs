@@ -44,7 +44,7 @@ namespace AgyWindowsTray
         private void AddAction(PanelCommand command, string label)
         {
             var button = MakeButton(label, 20 + actions.Count, () => execute(command, null),
-                (g,w,h) => PanelArt.Label(g, label, art.Small, command == PanelCommand.Quit ?
+                (g,w,h) => art.Label(g, label, art.Small, command == PanelCommand.Quit ?
                     palette.Tone(Activity.Error) : palette.Ink, 3, -1, w - 6, h, StringAlignment.Center), body);
             button.Tonal = true;
             actions.Add(button);
@@ -144,8 +144,8 @@ namespace AgyWindowsTray
 
         private void DrawSettingsHeader(Graphics g)
         {
-            PanelArt.Label(g, T("Tray settings", "托盘设置"), art.Brand, palette.Ink, 51, 4, 224, 44);
-            PanelArt.Label(g, "v" + typeof(Tray).Assembly.GetName().Version.ToString(3), art.Small,
+            art.Label(g, T("Tray settings", "托盘设置"), art.SettingsTitle, palette.Ink, 51, 4, 224, 44);
+            art.Label(g, "v" + typeof(Tray).Assembly.GetName().Version.ToString(3), art.Small,
                 palette.Dim, 276, 5, 99, 44, StringAlignment.Far);
             using (var pen = new Pen(palette.Border)) g.DrawLine(pen, 1, SettingsTop - 1, PanelWidth - 1, SettingsTop - 1);
         }
@@ -156,9 +156,9 @@ namespace AgyWindowsTray
             var saved = g.Save();
             g.TranslateTransform(0, body.AutoScrollPosition.Y);
             PanelArt.Prepare(g, factor);
-            PanelArt.Label(g, T("Hide windows", "隐藏窗口"), art.Small, palette.Primary, 18, 2, 345, 26);
-            PanelArt.Label(g, T("Restore windows", "唤醒窗口"), art.Small, palette.Primary, 18, 200, 345, 26);
-            PanelArt.Label(g, T("Notifications and mode", "通知与运行模式"), art.Small, palette.Primary, 18, 296, 345, 26);
+            art.Label(g, T("Hide windows", "隐藏窗口"), art.Small, palette.Primary, 18, 2, 345, 26);
+            art.Label(g, T("Restore windows", "唤醒窗口"), art.Small, palette.Primary, 18, 200, 345, 26);
+            art.Label(g, T("Notifications and mode", "通知与运行模式"), art.Small, palette.Primary, 18, 296, 345, 26);
             using (var pen = new Pen(palette.Border)) g.DrawLine(pen, 16, ActionTop - 8, body.ClientSize.Width / factor - 16, ActionTop - 8);
             g.Restore(saved);
         }
@@ -167,7 +167,7 @@ namespace AgyWindowsTray
         {
             bool enabled = option.Available(data.Light, data.ForceLight, data.HasBridge);
             bool on = option.Read(data.Options);
-            PanelArt.Label(g, option.Caption, art.Body, enabled ? palette.Ink : palette.Dim, 8, -1, width - 62, height);
+            art.Label(g, option.Caption, art.Body, enabled ? palette.Ink : palette.Dim, 8, -1, width - 62, height);
             float x = width - 42, y = (height - 18) / 2;
             Color track = on ? palette.Primary : PanelTheme.Mix(palette.Background, palette.Ink, .24);
             if (!enabled) track = PanelTheme.Mix(palette.Background, track, .45);

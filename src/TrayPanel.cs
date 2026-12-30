@@ -57,7 +57,7 @@ namespace AgyWindowsTray
             light = Command(T("Lightweight", "轻量模式"), 31, PanelCommand.Light, DrawLight);
             restore = Command(T("Restore all", "恢复全部"), 32, PanelCommand.RestoreAll, DrawRestore);
             hide = Command(T("Hide all", "隐藏全部"), 33, PanelCommand.HideAll, (g,w,h) =>
-                PanelArt.Label(g, hide.AccessibleName, art.Body, hide.Enabled ? palette.Ink : palette.Dim, 0,-1,w,h,StringAlignment.Center));
+                art.Label(g, hide.AccessibleName, art.Body, hide.Enabled ? palette.Ink : palette.Dim, 0,-1,w,h,StringAlignment.Center));
             tips.SetToolTip(settings, settings.AccessibleName);
             tips.SetToolTip(sort, T("Switch between task and hidden-window priority", "切换任务优先或隐藏优先"));
             clearSearch = MakeButton(T("Clear search", "清除搜索"), 35, EndSearch,

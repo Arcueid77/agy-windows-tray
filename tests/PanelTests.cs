@@ -15,6 +15,61 @@ namespace AgyWindowsTray
                 Seconds = seconds, Hidden = hidden };
         }
 
+        private static int Ink(Bitmap image, Rectangle area, Color background)
+        {
+            int count = 0;
+            for (int y = area.Top; y < area.Bottom; ++y)
+                for (int x = area.Left; x < area.Right; ++x)
+                    if (image.GetPixel(x, y).ToArgb() != background.ToArgb()) ++count;
+            return count;
+        }
+
+        private static void CheckText()
+        {
+            using (var art = new PanelArt())
+            using (var renderer = new PanelText())
+            using (var image = new Bitmap(360, 112, PixelFormat.Format32bppRgb))
+            using (var g = Graphics.FromImage(image))
+            {
+                if (art.Body.Size != 14f || art.Small.Size != 12.5f) throw new Exception("Changed tray text sizes");
+                var bounds = new RectangleF(6, 2, 136, 32);
+                foreach (float factor in new[] { 1f, 1.25f, 1.5f, 2f, 1f })
+                {
+                    g.ResetTransform();
+                    g.TranslateTransform(12, 8);
+                    PanelArt.Prepare(g, factor);
+                    foreach (var alignment in new[] { StringAlignment.Near, StringAlignment.Center, StringAlignment.Far })
+                    {
+                        g.Clear(Color.Black);
+                        if (!renderer.TryDraw(g, "Ag 托盘", art.Body, Color.White, bounds, alignment))
+                            throw new Exception("DirectWrite unavailable during panel test");
+                        g.Flush();
+                        int third = (int)(bounds.Width * factor / 3);
+                        int left = 12 + (int)(bounds.Left * factor) + (int)alignment * third;
+                        var region = new Rectangle(left, 8, third, (int)(34 * factor));
+                        if (Ink(image, region, Color.Black) < 20) throw new Exception("Text alignment " + alignment);
+                    }
+                    g.Clear(Color.White);
+                    if (!renderer.TryDraw(g, new String('W', 511), art.Small, Color.Black, bounds, StringAlignment.Near))
+                        throw new Exception("DirectWrite trimming failed");
+                    g.Flush();
+                    int edge = (int)Math.Ceiling(12 + bounds.Right * factor);
+                    if (Ink(image, new Rectangle(12, 8, edge - 12, (int)(34 * factor)), Color.White) < 50 ||
+                        Ink(image, new Rectangle(edge, 0, image.Width - edge, image.Height), Color.White) != 0)
+                        throw new Exception("Truncated text escaped label bounds");
+                }
+                g.ResetTransform();
+                g.Clear(Color.Black);
+                var translucent = Color.FromArgb(220, Color.White);
+                if (renderer.TryDraw(g, "ABC", art.Body, translucent, bounds, StringAlignment.Near))
+                    throw new Exception("Unsupported alpha sent to opaque renderer");
+                art.Label(g, "ABC", art.Body, translucent, 6, 2, 136, 32);
+                g.Flush();
+                if (Ink(image, Rectangle.Round(bounds), Color.Black) < 20) throw new Exception("Text fallback failed");
+            }
+            Console.WriteLine("PASS DirectWrite, mixed text, scale changes, alignment, clipping and GDI+ fallback");
+        }
+
         private static void Render(TrayPanel panel, string folder, string name)
         {
             Application.DoEvents();
@@ -24,6 +79,11 @@ namespace AgyWindowsTray
                 // Sample the empty gutter at the same logical height at every scale.
                 if (bitmap.GetPixel(8, 80 * panel.Width / 396).ToArgb() != panel.BackColor.ToArgb())
                     throw new Exception("Panel did not render: " + name);
+                // WM_PRINT applies a child viewport origin. A double translation loses button labels.
+                if (name == "tasks" && Ink(bitmap, new Rectangle(59, 60, 135, 25), bitmap.GetPixel(210, 72)) < 40)
+                    throw new Exception("Missing search label");
+                if (name == "settings" && Ink(bitmap, new Rectangle(18, 84, 238, 28), panel.BackColor) < 40)
+                    throw new Exception("Missing nested settings label");
                 if (String.IsNullOrWhiteSpace(folder)) return;
                 Directory.CreateDirectory(folder);
                 bitmap.Save(Path.Combine(folder, name + ".png"), ImageFormat.Png);
@@ -61,6 +121,7 @@ namespace AgyWindowsTray
 
         internal static void Run(string folder)
         {
+            CheckText();
             var data = new PanelData { Unread = 2, Theme = PanelTheme.DefaultDark, Quiet = true, HasBridge = true };
             data.Windows.Add(Example(1, "Windows Tray", Activity.Idle, 7300, false));
             data.Windows.Add(Example(2, "Orbit Notes", Activity.Running, 1120, true));

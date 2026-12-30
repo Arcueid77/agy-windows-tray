@@ -1,6 +1,6 @@
 # Antigravity Windows Tray
 
-[下载 Windows x64 版](https://github.com/Arcueid77/agy-windows-tray/releases/latest) · [English](#english) · [v3.1 更新记录](releases/v3.1.md)
+[下载 Windows x64 版](https://github.com/Arcueid77/agy-windows-tray/releases/latest) · [English](#english) · [v3.1.1 更新记录](releases/v3.1.1.md)
 
 把 Antigravity 原窗口收进系统托盘，返回时无需重新加载页面。**左键单击直接唤醒 Antigravity，右键打开快捷面板**。点击面板右上角的齿轮即可调整托盘设置。任务本身的运行与保留由客户端负责。
 
@@ -23,6 +23,8 @@
 只需要最小化到托盘时，可直接运行 `AgyWindowsTray.exe --lightweight`，或在托盘设置中切换轻量模式。客户端自带的 **Run in background** 可能产生另一个托盘图标，可按需在客户端设置中关闭。
 
 ## 使用
+
+快捷面板和设置页使用 Windows 自带的 DirectWrite 绘制文字，保留原有字号和布局。DirectWrite 不可用时自动使用 GDI+，无需安装额外组件。
 
 | 操作 | 效果 |
 | --- | --- |
@@ -107,6 +109,7 @@ Windows 10 22H2 / 11 x64 with .NET Framework 4.8. Extract the [latest Windows ZI
 
 - Left-click the tray icon to wake Antigravity immediately. This restores all hidden windows by default or activates a recent window if none are hidden. The existing preference to restore just the most recently hidden window is preserved. Double-click always restores all.
 - Right-click to open the panel. The gear opens tray settings, diagnostics, restart and exit controls in the same panel. Changes are saved immediately. Use the back arrow or Esc to return to the window list. Quitting Antigravity requires confirmation.
+- The panel and settings use Windows DirectWrite for sharper text at the original font sizes. GDI+ is used automatically if DirectWrite is unavailable. No additional installation is required.
 - Click a row to focus or restore a window, or use the eye icon to hide or show it. Switch between task priority and hidden windows first. Times measure how long the helper has observed the current state of each matched window.
 - Press **Ctrl+K** in the panel to filter current window titles. Use the arrow keys and Enter to navigate. Esc clears the filter, then closes the panel. Search text is discarded on dismissal. The Sidecar reads six RGB values from matched windows to follow the app theme.
 - When available, the panel shows the lowest remaining percentage across valid pools for each period (5h and 7d) in one local cache sample less than five minutes old. The helper never requests a quota refresh. Lightweight mode disables this display. The switches and gear use your saved preferences.
