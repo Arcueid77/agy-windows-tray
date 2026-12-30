@@ -52,6 +52,13 @@ namespace AgyWindowsTray
             }
         }
 
+        private static void CheckSettingsEnd(Panel body, PanelButton back, PanelButton last)
+        {
+            Key(back, Keys.End);
+            if (body.AutoScrollPosition.Y >= 0 || !last.Focused || !body.ClientRectangle.Contains(last.Bounds))
+                throw new Exception("Last settings action is not fully visible after End");
+        }
+
         internal static void Run(string folder)
         {
             var data = new PanelData { Unread = 2, Theme = PanelTheme.DefaultDark, Quiet = true, HasBridge = true };
@@ -158,9 +165,15 @@ namespace AgyWindowsTray
                     Render(panel, folder, "tasks-" + (int)(zoom * 100));
                     gear.PerformClick();
                     Render(panel, folder, "settings-" + (int)(zoom * 100));
+                    // Windows can cap the form height below the simulated monitor's work area.
+                    // Compare the actual client height to the full 620 logical pixels at this DPI.
+                    bool needsScroll = panel.ClientSize.Height < (int)Math.Round(620 * zoom);
                     if (!work.Contains(panel.Bounds) || body.HorizontalScroll.Visible ||
-                        body.VerticalScroll.Visible != (zoom == 2f))
-                        throw new Exception("Unexpected settings scrollbars at " + zoom);
+                        body.VerticalScroll.Visible != needsScroll)
+                        throw new Exception(String.Format("Settings at {0}: form {1}, body {2}, content {3}, H={4}, V={5}",
+                            zoom, panel.ClientSize, body.ClientSize, body.AutoScrollMinSize,
+                            body.HorizontalScroll.Visible, body.VerticalScroll.Visible));
+                    if (needsScroll) CheckSettingsEnd(body, back, controls.Last());
                     back.PerformClick();
                 }
                 var standalone = new PanelData { ForceLight = true, Light = true };
@@ -181,9 +194,7 @@ namespace AgyWindowsTray
                 Render(panel, folder, "settings-small");
                 if (controls[9].Enabled || !small.Contains(panel.Bounds) || !body.VerticalScroll.Visible)
                     throw new Exception("Forced lightweight or short settings page");
-                Key(back, Keys.End);
-                if (body.AutoScrollPosition.Y >= 0 || !controls.Last().Focused)
-                    throw new Exception("Keyboard scroll in settings");
+                CheckSettingsEnd(body, back, controls.Last());
                 Key(controls.Last(), Keys.Escape);
                 if (!gear.Visible || body.Visible) throw new Exception("Escape from settings");
                 var firstRow = buttons.Single(b => b.TabIndex == 4);
