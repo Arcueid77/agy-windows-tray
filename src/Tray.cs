@@ -22,7 +22,6 @@ namespace AgyWindowsTray
         private readonly TrayWindow window;
         private readonly WindowEvents events = new WindowEvents();
         private readonly System.Windows.Forms.Timer timer = new System.Windows.Forms.Timer { Interval = 125 };
-        private readonly ContextMenuStrip menu = new ContextMenuStrip();
         private readonly Icon appIcon;
         private readonly Stopwatch time = Stopwatch.StartNew();
         private readonly bool forceLight;
@@ -72,7 +71,6 @@ namespace AgyWindowsTray
 
             var unused = dispatcher.Handle;
             window = new TrayWindow(appIcon != null ? appIcon.Handle : SystemIcons.Application.Handle, Restore, Popup, ExitThread);
-            window.SingleClick = OnSingleClick;
             window.DoubleClick = delegate { DismissPanel(); RestoreWindows(null); };
             window.NotificationClick = delegate { if (notification != null) SelectWindow(notification); };
             window.Resume = delegate { events.Dirty = true; Resume(); };
@@ -305,7 +303,6 @@ namespace AgyWindowsTray
                 if (bridge != null) bridge.Dispose();
                 timer.Dispose();
                 if (panel != null) panel.Dispose();
-                menu.Dispose();
                 window.Dispose();
                 if (appIcon != null) appIcon.Dispose();
                 dispatcher.Dispose();

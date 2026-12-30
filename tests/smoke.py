@@ -44,6 +44,8 @@ remove_property = bind(USER, "RemovePropW", w.HANDLE, w.HWND, w.LPCWSTR)
 register_message = bind(USER, "RegisterWindowMessageW", w.UINT, w.LPCWSTR)
 client_rect = bind(USER, "GetClientRect", w.BOOL, w.HWND, ct.POINTER(w.RECT))
 child_at = bind(USER, "ChildWindowFromPointEx", w.HWND, w.HWND, w.POINT, w.UINT)
+map_points = bind(USER, "MapWindowPoints", ct.c_int, w.HWND, w.HWND, ct.POINTER(w.POINT), w.UINT)
+get_parent = bind(USER, "GetParent", w.HWND, w.HWND)
 
 
 class IconIdentifier(ct.Structure):
@@ -98,8 +100,12 @@ def tray_exists(hwnd):
 
 
 def open_panel(helper, tray):
+    assert post(tray, 0x8001, 1, 0x205)
+    return wait_for(lambda: (p := window_for(helper, PANEL_CAPTION)) and visible(p) and p, "right click opens panel")
+
+
+def single_click(tray):
     assert post(tray, 0x8001, 1, 0x201) and post(tray, 0x8001, 1, 0x202)
-    return wait_for(lambda: (p := window_for(helper, PANEL_CAPTION)) and visible(p) and p, "single click opens panel")
 
 
 def double_click(tray):
@@ -114,31 +120,34 @@ def panel_button(panel, x, y):
     scale = rect.right / 396
     point = w.POINT(round(x * scale), round(y * scale) + (rect.bottom if y < 0 else 0))
     button = child_at(panel, point, 3)
-    assert button and button != panel, f"missing panel button at {x},{y}"
-    return button
+    if not button or button == panel:
+        return None
+    while True:
+        map_points(panel, button, ct.byref(point), 1)
+        panel = button
+        button = child_at(panel, point, 3)
+        if not button or button == panel:
+            return panel
 
 
 def panel_click(panel, x, y):
-    assert post(panel_button(panel, x, y), 0xF5, 0, 0)  # BM_CLICK
+    button = wait_for(lambda: panel_button(panel, x, y), f"panel button at {x},{y}")
+    assert post(button, 0xF5, 0, 0)  # BM_CLICK
 
 
-def popup_for(helper):
-    found = []
+def panel_height(panel):
+    rect = w.RECT()
+    assert client_rect(panel, ct.byref(rect))
+    return rect.bottom
 
-    @ENUM
-    def visit(hwnd, _):
-        owner = w.DWORD()
-        window_thread(hwnd, ct.byref(owner))
-        if owner.value == helper.pid and visible(hwnd):
-            caption = ct.create_unicode_buffer(160)
-            window_text(hwnd, caption, len(caption))
-            rect = w.RECT()
-            if not caption.value and client_rect(hwnd, ct.byref(rect)) and rect.right > 100 and rect.bottom > 100:
-                found.append(hwnd)
-        return True
 
-    enum_windows(visit, 0)
-    return found[0] if found else None
+def open_settings(panel):
+    home_height = panel_height(panel)
+    panel_click(panel, 366, 28)
+    # Resizing happens before the scrollable settings panel creates and lays out its children.
+    wait_for(lambda: visible(panel) and panel_height(panel) > home_height and
+             (b := panel_button(panel, 80, 235)) and get_parent(b) != panel, "gear opens settings within panel")
+    return home_height
 
 
 def check_pe(executable):
@@ -205,8 +214,8 @@ def test(package, fixture_path, test_root):
         assert duplicate.wait(timeout=5) == 0 and helper.poll() is None
         time.sleep(1.5)
         assert visible(hwnd) and iconic(hwnd) and not get_property(hwnd, MARKER)
-        assert show_window(hwnd, 9)
-        wait_for(lambda: visible(hwnd) and not iconic(hwnd), "initial restore")
+        single_click(tray)
+        wait_for(lambda: visible(hwnd) and not iconic(hwnd), "left click activates an already minimized window")
         time.sleep(1.45)
         assert visible(hwnd) and not iconic(hwnd), (
             "initial restore changed", visible(hwnd), iconic(hwnd), bool(get_property(hwnd, MARKER)),
@@ -227,6 +236,8 @@ def test(package, fixture_path, test_root):
                 assert not visible(hwnd)
                 panel_click(panel, 80, 154)
                 wait_for(lambda: not visible(panel), "selected row dismisses panel")
+            elif index == 1:
+                single_click(tray)
             else:
                 double_click(tray)
             wait_for(lambda: visible(hwnd) and not iconic(hwnd), "tray click restores original HWND")
@@ -252,21 +263,22 @@ def test(package, fixture_path, test_root):
         wait_for(lambda: not visible(panel), "escape closes panel")
         assert visible(hwnd)
         panel = open_panel(helper, tray)
-        panel_click(panel, 366, 28)
-        wait_for(lambda: not visible(panel), "more button dismisses panel")
-        menu = wait_for(lambda: popup_for(helper), "more button opens settings menu")
-        assert post(menu, 0x100, 0x1B, 0)
-        wait_for(lambda: not visible(menu), "escape closes settings")
-        assert post(tray, 0x8001, 1, 0x202) and post(tray, 0x8001, 1, 0x205)
-        menu = wait_for(lambda: popup_for(helper), "right click opens classic menu")
-        time.sleep(0.8)
-        assert not visible(panel) and visible(menu)
-        assert post(menu, 0x100, 0x1B, 0)
-        wait_for(lambda: not visible(menu), "escape closes classic menu")
+        home_height = open_settings(panel)
+        panel_click(panel, 80, 235)
+        wait_for(lambda: option("HideAtStartup", True), "startup enabled from settings")
+        panel_click(panel, 80, 235)
+        wait_for(lambda: option("HideAtStartup", False), "startup disabled from settings")
+        panel_click(panel, 26, 27)
+        wait_for(lambda: visible(panel) and panel_height(panel) == home_height, "back returns to panel")
+        open_settings(panel)
+        assert post(panel_button(panel, 26, 27), 0x100, 0x1B, 0)
+        wait_for(lambda: visible(panel) and panel_height(panel) == home_height, "escape returns to panel")
+        single_click(tray)
+        wait_for(lambda: not visible(panel) and visible(hwnd) and not iconic(hwnd), "left click dismisses panel and activates window")
         panel = open_panel(helper, tray)
         assert post(panel, 0x6, 1, 0) and post(panel, 0x6, 0, hwnd)  # WM_ACTIVATE, then WA_INACTIVE
         wait_for(lambda: not visible(panel), "panel closes on deactivation")
-        print("PASS panel toggles, Escape, deactivation, settings, right-click menu and double-click suppression", flush=True)
+        print("PASS right-click panel, left-click restore, settings persistence, back, Escape and deactivation", flush=True)
 
         decoy_path = test_root / "decoy" / fixture_path.name
         decoy_path.parent.mkdir()
@@ -425,7 +437,7 @@ def test(package, fixture_path, test_root):
             send(dict(kind="close", id=key, seq=1))
         assert {replies.get(timeout=6), replies.get(timeout=6)} == {"ack 1 1 1", "ack 2 1 1"}
         assert not visible(hwnd) and not visible(other)
-        assert post(tray, 0x8001, 1, 0x202)
+        single_click(tray)
         wait_for(lambda: visible(other) and not visible(hwnd), "only most recent restored")
         time.sleep(0.65)
         assert not visible(hwnd)
@@ -444,6 +456,11 @@ def test(package, fixture_path, test_root):
         panel = open_panel(helper, tray)
         panel_click(panel, 224, -31)
         wait_for(lambda: not visible(hwnd) and not visible(other) and not visible(panel), "panel hides both windows")
+        single_click(tray)
+        wait_for(lambda: visible(hwnd) and visible(other) and not visible(panel), "default left click restores all")
+        panel = open_panel(helper, tray)
+        panel_click(panel, 224, -31)
+        wait_for(lambda: not visible(hwnd) and not visible(other) and not visible(panel), "hide both again")
         panel = open_panel(helper, tray)
         panel_click(panel, 80, 154)
         wait_for(lambda: visible(other) and not visible(hwnd), "first task restores only the waiting window")
@@ -470,10 +487,11 @@ def test(package, fixture_path, test_root):
         time.sleep(.2)
         panel_click(panel, 366, 154)
         wait_for(lambda: visible(hwnd) != visible(other), "one row hide button")
-        panel_click(panel, 366, 28)
-        wait_for(lambda: not visible(panel), "close panel for exit menu")
-        menu = wait_for(lambda: popup_for(helper), "exit menu")
-        assert post(menu, 0x100, 0x23, 0) and post(menu, 0x100, 0x0D, 0)
+        open_settings(panel)
+        # Scroll to the last action on short displays, then invoke Exit helper in the row above it.
+        assert post(panel_button(panel, 26, 27), 0x100, 0x23, 0)
+        time.sleep(.2)
+        panel_click(panel, 295, -69)
         assert helper.wait(timeout=7) == 0
         assert visible(hwnd) and visible(other)
         print("PASS panel task priority, search, single-window hide, hide/restore all, bridge switch and exit with recovery", flush=True)

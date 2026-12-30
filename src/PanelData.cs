@@ -67,7 +67,10 @@ namespace AgyWindowsTray
     {
         internal string Theme;
         internal readonly List<PanelRow> Windows = new List<PanelRow>();
-        internal bool Quiet, Light, ForceLight;
+        internal SettingsFile Options = new SettingsFile();
+        internal bool ForceLight, HasBridge;
+        internal bool Quiet { get { return Options.Quiet; } set { Options.Quiet = value; } }
+        internal bool Light { get { return Options.Lightweight; } set { Options.Lightweight = value; } }
         internal int Unread;
         internal int? FiveHour, Weekly;
         private long quotaAt;
@@ -95,7 +98,55 @@ namespace AgyWindowsTray
         }
     }
 
-    internal enum PanelCommand { Settings, Select, Hide, Quiet, Light, RestoreAll, HideAll }
+    internal enum PanelCommand
+    {
+        Select, Hide, RestoreAll, HideAll, RestoreLatest, Diagnostics, Restart, Exit, Quit,
+        Minimize, Close, AltF4, WhenBusy, Startup, RecentOnly, Hotkey, Notify, Quiet, Light
+    }
+
+    internal sealed class PanelOption
+    {
+        internal readonly PanelCommand Command;
+        internal readonly string Caption;
+        internal readonly Func<SettingsFile, bool> Read;
+        internal readonly Action<SettingsFile, bool> Write;
+
+        private PanelOption(PanelCommand command, string english, string chinese,
+            Func<SettingsFile, bool> read, Action<SettingsFile, bool> write)
+        {
+            Command = command;
+            Caption = Program.Text(english, chinese);
+            Read = read;
+            Write = write;
+        }
+
+        internal bool Available(bool light, bool forced, bool bridge)
+        {
+            switch (Command)
+            {
+                case PanelCommand.Light: return !forced;
+                case PanelCommand.Close:
+                case PanelCommand.AltF4: return !light;
+                case PanelCommand.Notify:
+                case PanelCommand.WhenBusy: return !light && bridge;
+                default: return true;
+            }
+        }
+
+        internal static readonly PanelOption[] All = {
+            new PanelOption(PanelCommand.Minimize, "Hide on minimize", "最小化时隐藏", s => s.HideOnMinimize, (s,b) => s.HideOnMinimize = b),
+            new PanelOption(PanelCommand.Close, "Hide on close (×)", "点击关闭 × 时隐藏", s => s.HideOnClose, (s,b) => s.HideOnClose = b),
+            new PanelOption(PanelCommand.AltF4, "Hide on Alt+F4", "按 Alt+F4 时隐藏", s => s.HideOnAltF4, (s,b) => s.HideOnAltF4 = b),
+            new PanelOption(PanelCommand.WhenBusy, "Only auto-hide during tasks", "仅在任务进行时自动隐藏", s => s.OnlyWhenBusy, (s,b) => s.OnlyWhenBusy = b),
+            new PanelOption(PanelCommand.Startup, "Hide on startup", "启动时隐藏", s => s.HideAtStartup, (s,b) => s.HideAtStartup = b),
+            new PanelOption(PanelCommand.RecentOnly, "Single click restores only the latest", "单击只恢复最近隐藏的窗口", s => s.RestoreRecent, (s,b) => s.RestoreRecent = b),
+            new PanelOption(PanelCommand.Hotkey, "Restore with Ctrl+Alt+A", "Ctrl+Alt+A 唤醒", s => s.Hotkey, (s,b) => s.Hotkey = b),
+            new PanelOption(PanelCommand.Notify, "Task notifications", "任务状态通知", s => s.Notify, (s,b) => s.Notify = b),
+            new PanelOption(PanelCommand.Quiet, "Do not disturb", "免打扰", s => s.Quiet, (s,b) => s.Quiet = b),
+            new PanelOption(PanelCommand.Light, "Lightweight mode", "轻量模式", s => s.Lightweight,
+                (s,b) => { s.Lightweight = b; if (b) s.OnlyWhenBusy = false; })
+        };
+    }
 
     internal sealed partial class Tray
     {
@@ -103,7 +154,9 @@ namespace AgyWindowsTray
 
         private PanelData ReadPanel()
         {
-            var data = new PanelData { Quiet = options.Quiet, Light = Light, ForceLight = forceLight };
+            var data = new PanelData { Options = options.Copy(), ForceLight = forceLight, HasBridge = bridge != null };
+            data.Light = Light;
+            data.Options.HideOnMinimize = monitor.HideOnMinimize;
             long now = Stopwatch.GetTimestamp();
             long utc = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
             foreach (var windowItem in AllWindows())
@@ -142,21 +195,13 @@ namespace AgyWindowsTray
             return data;
         }
 
-        private void OnSingleClick(Point anchor)
-        {
-            if (options.RestoreRecent) { Restore(); return; }
-            if (panel != null)
-            {
-                if (panel.Visible) { panel.Hide(); return; }
-                // The shell can dismiss the active form before delivering its mouse-up.
-                if (panel.RecentlyDismissed) return;
-            }
-            OpenPanel(anchor);
-        }
-
         private void OpenPanel(Point anchor)
         {
-            if (!window.Ready || menu.Visible || quitting) return;
+            if (!window.Ready || quitting) return;
+            // A right-click can arrive after a restore but before the next monitor tick.
+            // Keep focus on the new panel and show the current eye actions.
+            activate = null;
+            recovery.ReleaseStaleOrShown();
             if (panel == null || panel.IsDisposed) panel = new TrayPanel(PanelAction);
             visible = targets.DesktopWindows();
             panel.Open(anchor, ReadPanel());
@@ -177,17 +222,23 @@ namespace AgyWindowsTray
             if (quitting || !window.Ready) { DismissPanel(); return; }
             switch (command)
             {
-                case PanelCommand.Quiet:
-                    ChangeOption((s,b) => s.Quiet = b, !options.Quiet);
-                    break;
-                case PanelCommand.Light:
-                    if (!forceLight) ChangeOption(SetLight, !Light);
-                    break;
-                case PanelCommand.Settings: ShowMenu(true, panel.SettingsAnchor); return;
+                case PanelCommand.RestoreLatest: DismissPanel(); RestoreWindows(recovery.Hidden.LastOrDefault()); return;
+                case PanelCommand.Diagnostics: DismissPanel(); Diagnostics(); return;
+                case PanelCommand.Restart: DismissPanel(); restart = true; ExitThread(); return;
+                case PanelCommand.Exit: DismissPanel(); ExitThread(); return;
+                case PanelCommand.Quit:
+                    DismissPanel();
+                    if (MessageBox.Show(T("Restore all hidden windows and quit Antigravity?", "恢复所有隐藏窗口并退出 Antigravity？"),
+                        Program.Caption, MessageBoxButtons.YesNo, MessageBoxIcon.Question, MessageBoxDefaultButton.Button2) == DialogResult.Yes)
+                        QuitAntigravity();
+                    return;
                 case PanelCommand.Select: DismissPanel(); SelectWindow(item); return;
                 case PanelCommand.Hide: Hide(item); break;
                 case PanelCommand.HideAll: DismissPanel(); HideAll(); return;
                 case PanelCommand.RestoreAll: DismissPanel(); RestoreWindows(null); return;
+                default:
+                    ChangeOption(PanelOption.All.Single(o => o.Command == command));
+                    break;
             }
             nextIcon = 0;
             RefreshPanel();

@@ -1,8 +1,8 @@
 # Antigravity Windows Tray
 
-[下载 Windows x64 版](https://github.com/Arcueid77/agy-windows-tray/releases/latest) · [English](#english) · [v3.0 更新记录](releases/v3.0.md)
+[下载 Windows x64 版](https://github.com/Arcueid77/agy-windows-tray/releases/latest) · [English](#english) · [v3.1 更新记录](releases/v3.1.md)
 
-把 Antigravity 原窗口收进系统托盘，返回时无需重新加载页面。单击打开快捷面板，双击恢复全部，右键打开传统菜单。任务本身的运行与保留由客户端负责。
+把 Antigravity 原窗口收进系统托盘，返回时无需重新加载页面。**左键单击直接唤醒 Antigravity，右键打开快捷面板**。点击面板右上角的齿轮即可调整托盘设置。任务本身的运行与保留由客户端负责。
 
 适用于 Windows 10 22H2 / Windows 11 x64 和 .NET Framework 4.8。直接运行 EXE 即可使用窗口功能。完整模式需要客户端能启动 Node.js Sidecar，建议使用 Node.js 24。任务状态依赖兼容的 [Agy Powertools](https://github.com/WhiteBr1ck/agy-powertools) 本机接口。
 
@@ -26,26 +26,26 @@
 
 | 操作 | 效果 |
 | --- | --- |
-| 单击托盘图标 | 打开快捷面板。助手会等系统双击判定时间结束，避免双击时面板闪现。 |
-| 双击托盘图标 | 恢复全部隐藏窗口。没有隐藏窗口时尝试唤醒最近使用的窗口。 |
-| 右键托盘图标 | 打开传统菜单，可直接选择窗口、打开面板、调整设置或查看诊断。 |
+| 左键单击托盘图标 | 立即唤醒 Antigravity。默认恢复全部隐藏窗口。没有隐藏窗口时尝试激活最近使用的窗口。 |
+| 双击托盘图标 | 始终恢复全部隐藏窗口。 |
+| 右键托盘图标 | 打开快捷面板，搜索和管理窗口，查看任务状态或调整托盘设置。 |
 | 窗口列表 | 单击标题唤醒窗口。右侧眼睛图标表示可见，划线表示已隐藏。点击图标可切换该窗口的显示状态。 |
 | 排序 | 默认“任务优先”，将异常、待确认和未读排在前面。点排序按钮可切换为“隐藏优先”。 |
-| 快捷操作 | 顶部铃铛切换免打扰，右上角“…”打开设置、诊断和退出助手。面板底部可切换轻量模式、隐藏或恢复全部窗口。 |
+| 快捷操作 | 顶部铃铛切换免打扰，右上角齿轮打开托盘设置。面板底部可切换轻量模式、隐藏或恢复全部窗口。 |
 
 面板打开时点搜索框或按 **Ctrl+K** 筛选窗口标题。上下键选择，Enter 唤醒。Esc 先退出搜索，再收起面板。点外部也可收起。搜索范围限于当前窗口标题，搜索词随面板关闭而清空。长列表支持滚轮、拖动滚动条、Home、End 和翻页键。
 
 面板通过 Sidecar 跟随已匹配的 Antigravity 窗口主题，只接收背景、正文、主色、成功、警告、错误六个 RGB 值。缺少有效主题时沿用本次运行中最近的配色，首次打开则按 Windows 的应用明暗偏好选择。轻量模式关闭主题同步。
 
-**从旧版升级** 已勾选“单击仅恢复最近隐藏的窗口”的用户会保留这个操作。可右键选择“打开快捷面板”，或在设置里取消“单击直接恢复最近窗口（跳过面板）”。双击始终恢复全部。
+**从旧版升级** 之前启用的“单击只恢复最近隐藏的窗口”会保留。可在齿轮页的“唤醒窗口”中更改此项。它只影响单击恢复的窗口数量，右键始终打开面板。
 
 ## 行为与设置
 
 - 默认在最小化、点击关闭按钮和按 Alt+F4 时隐藏。三个行为可分别开关。助手启动前已最小化的窗口不会被自动接管。
-- 右上角“…”可打开设置。可选 **Ctrl+Alt+A** 唤醒、启动时隐藏、仅在任务进行时自动隐藏、任务状态通知和免打扰。快捷键默认关闭，注册冲突会提示。免打扰保留托盘状态点。
+- 右键托盘图标，点右上角齿轮，可设置 **Ctrl+Alt+A** 唤醒、启动时隐藏、仅在任务进行时自动隐藏、任务状态通知和免打扰。快捷键默认关闭，注册冲突会提示。免打扰保留托盘状态点。设置更改即时保存，点左上角箭头或按 Esc 返回窗口列表。
 - **仅在任务进行时自动隐藏** 依赖运行或等待信号。状态未知时保留客户端原有行为，包括正常关闭。轻量模式停用这项限制。
-- **运行诊断** 显示窗口数量、已匹配的页面、快捷键和钩子状态。重启助手会先恢复已隐藏窗口。**退出助手并恢复窗口** 保留客户端。**退出 Antigravity** 向已验证的窗口发送正常关闭请求，客户端仍可询问是否保存。
-- 同一 Windows 会话和配置目录只运行一个助手。命令行设置用于新实例，已有实例请通过托盘菜单调整。
+- 设置页底部提供 **恢复最近窗口** 和 **运行诊断**。诊断显示窗口数量、已匹配的页面、快捷键和钩子状态。重启助手会先恢复已隐藏窗口。**退出助手并恢复窗口** 保留客户端。**退出 Antigravity** 会先请你确认，再向已验证的窗口发送正常关闭请求，客户端仍可询问是否保存。
+- 同一 Windows 会话和配置目录只运行一个助手。命令行设置用于新实例，已有实例请通过面板右上角的齿轮调整。
 
 | 托盘图标 | 含义 |
 | --- | --- |
@@ -105,7 +105,8 @@ Windows 自带 Framework64 C# 编译器生成 ZIP 和 SHA-256 至 `dist\`。测�
 
 Windows 10 22H2 / 11 x64 with .NET Framework 4.8. Extract the [latest Windows ZIP](https://github.com/Arcueid77/agy-windows-tray/releases/latest). Run the EXE for standalone window management or use `.\manage.ps1 -Action Install` to install beside Powertools. For upgrades run `.\manage.ps1 -Action Upgrade` from the new ZIP. Restart Antigravity when ready. Run `.\manage.ps1 -Action Uninstall` in the installed folder to restore windows and remove the companion.
 
-- Click the tray icon to open the panel. Double-click to restore all. Right-click for the classic menu, settings, diagnostics and restart. If you previously enabled single-click restore of the most recent window, that preference stays in effect. Choose **Open panel** in the menu or turn off the preference to open the panel by default.
+- Left-click the tray icon to wake Antigravity immediately. This restores all hidden windows by default or activates a recent window if none are hidden. The existing preference to restore just the most recently hidden window is preserved. Double-click always restores all.
+- Right-click to open the panel. The gear opens tray settings, diagnostics, restart and exit controls in the same panel. Changes are saved immediately. Use the back arrow or Esc to return to the window list. Quitting Antigravity requires confirmation.
 - Click a row to focus or restore a window, or use the eye icon to hide or show it. Switch between task priority and hidden windows first. Times measure how long the helper has observed the current state of each matched window.
 - Press **Ctrl+K** in the panel to filter current window titles. Use the arrow keys and Enter to navigate. Esc clears the filter, then closes the panel. Search text is discarded on dismissal. The Sidecar reads six RGB values from matched windows to follow the app theme.
 - When available, the panel shows the lowest remaining percentage across valid pools for each period (5h and 7d) in one local cache sample less than five minutes old. The helper never requests a quota refresh. Lightweight mode disables this display. The switches and gear use your saved preferences.

@@ -172,10 +172,6 @@ namespace AgyWindowsTray
             {
                 switch (name)
                 {
-                    case "more":
-                        using (var brush = new SolidBrush(color))
-                            foreach (var at in new[] { 5, 12, 19 }) g.FillEllipse(brush, at - 1.7f, 10.3f, 3.4f, 3.4f);
-                        break;
                     case "bell":
                     case "quiet":
                         g.DrawBezier(p, 3, 17, 8, 12, 2, 4, 12, 3);
@@ -183,6 +179,21 @@ namespace AgyWindowsTray
                         g.DrawLine(p, 3, 17, 21, 17);
                         g.DrawArc(p, 10, 18, 4, 3, 15, 150);
                         if (name == "quiet") g.DrawLine(p, 2, 2, 22, 22);
+                        break;
+                    case "settings":
+                        g.DrawPolygon(p, new[] {
+                            new PointF(10,2), new PointF(14,2), new PointF(14.8f,4.8f), new PointF(17,6.1f),
+                            new PointF(19.9f,5.4f), new PointF(21.9f,8.8f), new PointF(19.8f,10.8f), new PointF(19.8f,13.2f),
+                            new PointF(21.9f,15.2f), new PointF(19.9f,18.6f), new PointF(17,17.9f), new PointF(14.8f,19.2f),
+                            new PointF(14,22), new PointF(10,22), new PointF(9.2f,19.2f), new PointF(7,17.9f),
+                            new PointF(4.1f,18.6f), new PointF(2.1f,15.2f), new PointF(4.2f,13.2f), new PointF(4.2f,10.8f),
+                            new PointF(2.1f,8.8f), new PointF(4.1f,5.4f), new PointF(7,6.1f), new PointF(9.2f,4.8f)
+                        });
+                        g.DrawEllipse(p, 9, 9, 6, 6);
+                        break;
+                    case "back":
+                        g.DrawLines(p, new[] { new Point(11,5), new Point(4,12), new Point(11,19) });
+                        g.DrawLine(p, 4, 12, 20, 12);
                         break;
                     case "search":
                         g.DrawEllipse(p, 3, 3, 13, 13);
@@ -255,7 +266,7 @@ namespace AgyWindowsTray
     {
         private bool hot;
         internal float Factor;
-        internal bool Selected;
+        internal bool Selected, Tonal;
         internal PanelTheme Palette;
         internal Action<Graphics, float, float> Render;
         internal PanelRow Row;
@@ -276,16 +287,21 @@ namespace AgyWindowsTray
         protected override void OnPaint(PaintEventArgs e)
         {
             var g = e.Graphics;
+            // Flat buttons are opaque. WinForms can lend the same buffer to the
+            // next button without painting its background first.
+            g.Clear(BackColor);
+            var saved = g.Save();
             float w = Width / Factor, h = Height / Factor;
             PanelArt.Prepare(g, Factor);
-            if (Selected || (hot && Enabled))
-                PanelArt.Fill(g, Selected ? Palette.Selected : Palette.Hover, 0, 0, w, h, 9);
+            if (Selected || (hot && Enabled) || Tonal)
+                PanelArt.Fill(g, Selected ? Palette.Selected : hot && Enabled ? Palette.Hover : Palette.Subtle, 0, 0, w, h, 9);
             if (Focused && ShowFocusCues)
             {
                 using (var path = PanelArt.Curve(1, 1, w - 2, h - 2, 8))
                 using (var pen = new Pen(Palette.Primary, 1.5f)) g.DrawPath(pen, path);
             }
             Render(g, w, h);
+            g.Restore(saved);
         }
     }
 }

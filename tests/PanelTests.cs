@@ -21,8 +21,9 @@ namespace AgyWindowsTray
             using (var bitmap = new Bitmap(panel.Width, panel.Height))
             {
                 panel.DrawToBitmap(bitmap, new Rectangle(Point.Empty, bitmap.Size));
-                if (bitmap.GetPixel(8, 80).ToArgb() != panel.BackColor.ToArgb())
-                    throw new Exception("Panel did not render");
+                // Sample the empty gutter at the same logical height at every scale.
+                if (bitmap.GetPixel(8, 80 * panel.Width / 396).ToArgb() != panel.BackColor.ToArgb())
+                    throw new Exception("Panel did not render: " + name);
                 if (String.IsNullOrWhiteSpace(folder)) return;
                 Directory.CreateDirectory(folder);
                 bitmap.Save(Path.Combine(folder, name + ".png"), ImageFormat.Png);
@@ -35,9 +36,25 @@ namespace AgyWindowsTray
             if (!button.PreProcessMessage(ref message)) throw new Exception("Unprocessed panel key " + key);
         }
 
+        // DrawToBitmap supplies a clean background, unlike the shared WinForms paint buffer.
+        private static void CheckRepaint(PanelButton button)
+        {
+            using (var buffer = new Bitmap(button.Width, button.Height))
+            using (var graphics = Graphics.FromImage(buffer))
+            using (var args = new PaintEventArgs(graphics, button.ClientRectangle))
+            {
+                graphics.Clear(Color.Magenta);
+                var paint = typeof(PanelButton).GetMethod("OnPaint",
+                    System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic);
+                paint.Invoke(button, new object[] { args });
+                if (buffer.GetPixel(0, 0).ToArgb() != button.BackColor.ToArgb())
+                    throw new Exception("Leftover pixels on " + button.AccessibleName);
+            }
+        }
+
         internal static void Run(string folder)
         {
-            var data = new PanelData { Unread = 2, Theme = PanelTheme.DefaultDark, Quiet = true };
+            var data = new PanelData { Unread = 2, Theme = PanelTheme.DefaultDark, Quiet = true, HasBridge = true };
             data.Windows.Add(Example(1, "Windows Tray", Activity.Idle, 7300, false));
             data.Windows.Add(Example(2, "Orbit Notes", Activity.Running, 1120, true));
             data.Windows.Add(Example(3, "Atlas API", Activity.Waiting, 138, true));
@@ -57,7 +74,7 @@ namespace AgyWindowsTray
 
             var work = new Rectangle(-1920, -80, 1920, 1080);
             var anchor = new Point(-3, 1005);
-            PanelCommand command = PanelCommand.Settings;
+            PanelCommand command = PanelCommand.RestoreAll;
             WindowIdentity selected = null;
             using (var panel = new TrayPanel((kind, window) => { command = kind; selected = window; }))
             {
@@ -65,6 +82,42 @@ namespace AgyWindowsTray
                 panel.Show();
                 var buttons = panel.Controls.OfType<PanelButton>().ToList();
                 Render(panel, folder, "tasks");
+                foreach (var button in buttons.Where(b => b.Visible)) CheckRepaint(button);
+                var gear = buttons.Single(b => b.TabIndex == 2);
+                var home = panel.Bounds;
+                gear.PerformClick();
+                Render(panel, folder, "settings");
+                var body = panel.Controls.OfType<Panel>().Single();
+                var back = panel.Controls.OfType<PanelButton>().Single(b => b.TabIndex == 50);
+                var controls = body.Controls.OfType<PanelButton>().OrderBy(b => b.TabIndex).ToList();
+                var commands = new[] { PanelCommand.Minimize, PanelCommand.Close, PanelCommand.AltF4,
+                    PanelCommand.WhenBusy, PanelCommand.Startup, PanelCommand.RecentOnly, PanelCommand.Hotkey,
+                    PanelCommand.Notify, PanelCommand.Quiet, PanelCommand.Light, PanelCommand.RestoreLatest,
+                    PanelCommand.Diagnostics, PanelCommand.Restart, PanelCommand.Exit, PanelCommand.Quit };
+                if (gear.Visible || !back.Visible || controls.Count != commands.Length || !work.Contains(panel.Bounds))
+                    throw new Exception("Settings layout");
+                for (int i = 0; i < controls.Count; i++)
+                {
+                    var button = controls[i];
+                    if (!button.Visible || !button.Enabled || !body.ClientRectangle.Contains(button.Bounds))
+                        throw new Exception("Unavailable setting " + commands[i]);
+                    CheckRepaint(button);
+                    button.PerformClick();
+                    if (command != commands[i]) throw new Exception("Wrong setting " + commands[i]);
+                }
+                data.HasBridge = false;
+                panel.UpdateData(data);
+                if (controls[3].Enabled || controls[7].Enabled || !controls[1].Enabled)
+                    throw new Exception("Missing Sidecar was ignored");
+                data.HasBridge = true;
+                data.Light = true;
+                panel.UpdateData(data);
+                if (controls[1].Enabled || controls[2].Enabled || controls[3].Enabled || controls[7].Enabled || !controls[9].Enabled)
+                    throw new Exception("Lightweight settings");
+                data.Light = false;
+                panel.UpdateData(data);
+                back.PerformClick();
+                if (!gear.Visible || body.Visible || home != panel.Bounds) throw new Exception("Return from settings");
                 buttons.Single(b => b.TabIndex == 4).PerformClick();
                 if (command != PanelCommand.Select || selected.Handle != 5)
                     throw new Exception("First task did not target the error window");
@@ -79,6 +132,10 @@ namespace AgyWindowsTray
                 if (!filter.Visible) throw new Exception("Search did not open");
                 filter.Text = "ATLas";
                 Render(panel, folder, "search");
+                gear.PerformClick();
+                if (filter.Visible) throw new Exception("Search still visible in settings");
+                Key(back, Keys.Escape);
+                if (!filter.Visible || filter.Text != "ATLas") throw new Exception("Settings lost search");
                 Key(filter, Keys.Enter);
                 if (selected.Handle != 3) throw new Exception("Filtered selection");
                 filter.Text = "no match";
@@ -99,6 +156,12 @@ namespace AgyWindowsTray
                     panel.ArrangeFor(anchor, work, zoom, data);
                     if (!work.Contains(panel.Bounds)) throw new Exception("Panel escaped monitor");
                     Render(panel, folder, "tasks-" + (int)(zoom * 100));
+                    gear.PerformClick();
+                    Render(panel, folder, "settings-" + (int)(zoom * 100));
+                    if (!work.Contains(panel.Bounds) || body.HorizontalScroll.Visible ||
+                        body.VerticalScroll.Visible != (zoom == 2f))
+                        throw new Exception("Unexpected settings scrollbars at " + zoom);
+                    back.PerformClick();
                 }
                 var standalone = new PanelData { ForceLight = true, Light = true };
                 standalone.Windows.Add(Example(9, new String('W', 511), Activity.Unknown, -1, false));
@@ -114,6 +177,15 @@ namespace AgyWindowsTray
                 panel.ArrangeFor(new Point(-800, 0), small, 1.25f, standalone);
                 Render(panel, folder, "small-screen");
                 if (!small.Contains(panel.Bounds)) throw new Exception("Oversized window on short work area");
+                gear.PerformClick();
+                Render(panel, folder, "settings-small");
+                if (controls[9].Enabled || !small.Contains(panel.Bounds) || !body.VerticalScroll.Visible)
+                    throw new Exception("Forced lightweight or short settings page");
+                Key(back, Keys.End);
+                if (body.AutoScrollPosition.Y >= 0 || !controls.Last().Focused)
+                    throw new Exception("Keyboard scroll in settings");
+                Key(controls.Last(), Keys.Escape);
+                if (!gear.Visible || body.Visible) throw new Exception("Escape from settings");
                 var firstRow = buttons.Single(b => b.TabIndex == 4);
                 Key(firstRow, Keys.End);
                 Key(panel.ActiveControl, Keys.Enter);
@@ -127,7 +199,7 @@ namespace AgyWindowsTray
                 if (buttons.Single(b => b.TabIndex == 33).Enabled) throw new Exception("Empty hide all enabled");
                 panel.Hide();
             }
-            Console.WriteLine("PASS native panel rendering, DPI, monitor bounds, actions, themes, search, sorting, quota and empty states");
+            Console.WriteLine("PASS panel repaint, DPI, monitor bounds, settings, actions, themes, search, sorting, quota and empty states");
         }
     }
 }

@@ -12,8 +12,15 @@ namespace AgyWindowsTray
             var g = e.Graphics;
             var saved = g.Save();
             PanelArt.Prepare(g, factor);
-            using (var edge = PanelArt.Curve(.5f, .5f, PanelWidth - 1, footer + FooterHeight - 1, 15))
+            using (var edge = PanelArt.Curve(.5f, .5f, PanelWidth - 1, ClientSize.Height / factor - 1, 15))
             using (var pen = new Pen(palette.Border)) g.DrawPath(pen, edge);
+            if (inSettings)
+            {
+                DrawSettingsHeader(g);
+                g.Restore(saved);
+                base.OnPaint(e);
+                return;
+            }
             PanelArt.BrandMark(g, 17, 14);
             PanelArt.Label(g, "Antigravity", art.Brand, palette.Ink, 49, 6, 159, 39);
             if (data.Unread > 0)

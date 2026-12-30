@@ -1,6 +1,5 @@
 using System;
 using System.Collections.Generic;
-using System.Diagnostics;
 using System.Drawing;
 using System.Linq;
 using System.Runtime.InteropServices;
@@ -24,7 +23,6 @@ namespace AgyWindowsTray
         private List<PanelRow> rows = new List<PanelRow>();
         private bool tasks = true, showQuota, dragging, hasDuration;
         private int firstRow, slots, footer, wheel, searchTop;
-        private long dismissed;
         private float factor = 1;
         private Rectangle area;
         private Point anchor;
@@ -52,8 +50,8 @@ namespace AgyWindowsTray
                 firstRow = wheel = 0;
                 UpdateData(data);
             }, DrawSort);
-            settings = Command(T("Settings and more", "设置与更多操作"), 2, PanelCommand.Settings,
-                (g,w,h) => PanelArt.Icon(g, "more", palette.Ink, w / 2, h / 2, 20));
+            settings = MakeButton(T("Tray settings", "托盘设置"), 2, OpenSettings,
+                (g,w,h) => PanelArt.Icon(g, "settings", palette.Ink, w / 2, h / 2, 21));
             quiet = Command(T("Do not disturb", "免打扰"), 3, PanelCommand.Quiet,
                 (g,w,h) => PanelArt.Icon(g, data.Quiet ? "quiet" : "bell", data.Quiet ? palette.Primary : palette.Ink, w / 2, h / 2, 18));
             light = Command(T("Lightweight", "轻量模式"), 31, PanelCommand.Light, DrawLight);
@@ -85,12 +83,12 @@ namespace AgyWindowsTray
             }
         }
 
-        private PanelButton MakeButton(string name, int index, Action click, Action<Graphics, float, float> draw)
+        private PanelButton MakeButton(string name, int index, Action click, Action<Graphics, float, float> draw, Control host = null)
         {
             var button = new PanelButton { AccessibleName = name, TabIndex = index, Render = draw,
                 Factor = factor, Palette = palette, BackColor = palette.Background };
             button.Click += delegate { click(); };
-            Controls.Add(button);
+            (host ?? this).Controls.Add(button);
             return button;
         }
 
@@ -119,17 +117,6 @@ namespace AgyWindowsTray
         private void RowAction(PanelButton button, PanelCommand command)
         {
             if (button.Row != null) execute(command, button.Row.Window);
-        }
-
-        internal Point SettingsAnchor { get { return PointToScreen(new Point(settings.Left, settings.Bottom)); } }
-
-        internal bool RecentlyDismissed
-        {
-            get
-            {
-                return dismissed != 0 && Stopwatch.GetTimestamp() - dismissed <
-                    Stopwatch.Frequency * (SystemInformation.DoubleClickTime + 180L) / 1000;
-            }
         }
 
         internal void Open(Point point, PanelData snapshot)
@@ -189,6 +176,22 @@ namespace AgyWindowsTray
             }
         }
 
+        private void SetPanelBounds(int height)
+        {
+            int border = Px(8);
+            var size = new Size(Px(PanelWidth), Math.Min(Px(height), area.Height - border * 2));
+            int x = Math.Max(area.Left + border, Math.Min(anchor.X - size.Width / 2, area.Right - size.Width - border));
+            int y = anchor.Y > area.Top + area.Height / 2 ? anchor.Y - size.Height - border : anchor.Y + border;
+            if (searching && !inSettings) y = searchTop;
+            y = Math.Max(area.Top + border, Math.Min(y, area.Bottom - size.Height - border));
+            if (size != Size || Region == null)
+            {
+                using (var shape = PanelArt.Curve(0, 0, size.Width, size.Height, Px(15)))
+                    Region = new Region(shape);
+            }
+            Bounds = new Rectangle(x, y, size.Width, size.Height);
+        }
+
         internal void UpdateData(PanelData snapshot)
         {
             // Freeze hit targets for the whole mouse gesture, even as reports re-sort the list.
@@ -198,6 +201,7 @@ namespace AgyWindowsTray
             data = snapshot;
             rows = data.Rows(tasks);
             ApplyTheme(data.Theme);
+            if (inSettings) { RefreshSettings(); return; }
             string query = filter.Text.Trim();
             if (query.Length > 0)
                 rows = rows.Where(r => r.Title.IndexOf(query, StringComparison.OrdinalIgnoreCase) >= 0).ToList();
@@ -211,21 +215,8 @@ namespace AgyWindowsTray
             int focusIndex = selected == null ? -1 : rows.FindIndex(r => r.Window.Matches(selected.Window));
             if (focusIndex >= 0) BringIntoView(focusIndex);
             footer = ListTop + slots * RowHeight + 8 + (showQuota ? QuotaHeight : 0);
-            var size = new Size(Px(PanelWidth), Px(footer + FooterHeight));
-            int border = Px(8);
-            var x = Math.Max(area.Left + border, Math.Min(anchor.X - size.Width / 2, area.Right - size.Width - border));
-            int y = anchor.Y > area.Top + area.Height / 2 ? anchor.Y - size.Height - border : anchor.Y + border;
-            // Keep the field stationary while filtering, even on a bottom taskbar.
-            if (searching) y = searchTop;
-            y = Math.Max(area.Top + border, Math.Min(y, area.Bottom - size.Height - border));
-
             SuspendLayout();
-            if (size != Size || Region == null)
-            {
-                using (var shape = PanelArt.Curve(0, 0, size.Width, size.Height, Px(15)))
-                    Region = new Region(shape);
-            }
-            Bounds = new Rectangle(x, y, size.Width, size.Height);
+            SetPanelBounds(footer + FooterHeight);
             Place(settings, 348, 10, 34, 34);
             Place(quiet, 311, 10, 34, 34);
             Place(startSearch, 16, 54, 364, 38);
@@ -316,6 +307,7 @@ namespace AgyWindowsTray
 
         protected override void OnMouseWheel(MouseEventArgs e)
         {
+            if (inSettings) { ScrollSettings(e.Delta); return; }
             if (BusyWithRow) return;
             wheel += e.Delta;
             int lines = wheel / SystemInformation.MouseWheelScrollDelta;
@@ -333,7 +325,7 @@ namespace AgyWindowsTray
 
         protected override void OnMouseDown(MouseEventArgs e)
         {
-            if (e.Button == MouseButtons.Left && rows.Count > slots && e.X >= Px(PanelWidth - 9) &&
+            if (!inSettings && e.Button == MouseButtons.Left && rows.Count > slots && e.X >= Px(PanelWidth - 9) &&
                 e.Y >= Px(ListTop) && e.Y < Px(ListTop + slots * RowHeight))
             {
                 dragging = Capture = true;
@@ -356,6 +348,7 @@ namespace AgyWindowsTray
 
         protected override bool ProcessCmdKey(ref Message msg, Keys keyData)
         {
+            if (inSettings) return SettingsKey(keyData) || base.ProcessCmdKey(ref msg, keyData);
             if (keyData == Keys.Escape)
             {
                 if (searching) EndSearch();
@@ -391,11 +384,7 @@ namespace AgyWindowsTray
 
         protected override void OnDeactivate(EventArgs e)
         {
-            if (Visible)
-            {
-                dismissed = Stopwatch.GetTimestamp();
-                Hide();
-            }
+            if (Visible) Hide();
             base.OnDeactivate(e);
         }
 
@@ -404,6 +393,7 @@ namespace AgyWindowsTray
             base.OnVisibleChanged(e);
             if (Visible || Disposing || IsDisposed) return;
             dragging = false;
+            if (inSettings) ShowHomeControls();
             searching = false;
             filter.Clear();
             data = new PanelData();
