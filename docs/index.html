@@ -1,0 +1,303 @@
+<!doctype html>
+<html lang="en" class="no-js">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>AGY Tray — Antigravity sessions in the Windows tray</title>
+  <meta name="description" content="Check task status, find recent Antigravity sessions and bring back your windows from the Windows system tray. Open source for Windows 10 and 11 x64.">
+  <meta name="theme-color" content="#050b24">
+  <link rel="icon" type="image/svg+xml" href="images/tray.svg">
+  <link rel="canonical" href="https://arcueid77.github.io/agy-windows-tray/">
+  <link rel="alternate" hreflang="zh-Hans" href="https://arcueid77.github.io/agy-windows-tray/?lang=zh">
+  <link rel="alternate" hreflang="en" href="https://arcueid77.github.io/agy-windows-tray/?lang=en">
+  <link rel="alternate" hreflang="x-default" href="https://arcueid77.github.io/agy-windows-tray/">
+  <meta property="og:type" content="website">
+  <meta property="og:url" content="https://arcueid77.github.io/agy-windows-tray/">
+  <meta property="og:title" content="AGY Tray — Antigravity at a glance">
+  <meta property="og:description" content="Check recent sessions, task status and hidden windows from the Windows tray.">
+  <meta property="og:image" content="https://arcueid77.github.io/agy-windows-tray/images/share.png">
+  <meta property="og:image:width" content="1200">
+  <meta property="og:image:height" content="630">
+  <meta property="og:image:alt" content="AGY Tray and a four-session panel above a pixel art observatory at night">
+  <meta name="twitter:card" content="summary_large_image">
+  <meta name="twitter:image" content="https://arcueid77.github.io/agy-windows-tray/images/share.png">
+  <script type="application/ld+json">
+  {
+    "@context": "https://schema.org",
+    "@type": "SoftwareApplication",
+    "name": "Antigravity Windows Tray",
+    "alternateName": "AGY Tray",
+    "url": "https://arcueid77.github.io/agy-windows-tray/",
+    "applicationCategory": "UtilitiesApplication",
+    "operatingSystem": "Windows 10 22H2 / Windows 11 (x64)",
+    "downloadUrl": "https://github.com/Arcueid77/agy-windows-tray/releases/latest",
+    "license": "https://github.com/Arcueid77/agy-windows-tray/blob/main/LICENSE",
+    "author": {"@type": "Person", "name": "Arcueid77"},
+    "offers": {"@type": "Offer", "price": "0", "priceCurrency": "USD"}
+  }
+  </script>
+  <script>
+    const languageKey = 'agy-tray.language'
+    const browserLang = () => /^zh(?:-|$)/i.test(navigator.language) ? 'zh' : 'en'
+    const initialLang = () => {
+      let saved
+      try { saved = localStorage.getItem(languageKey) } catch {}
+      return [new URLSearchParams(location.search).get('lang'), saved].find(v => ['zh','en'].includes(v)) || browserLang()
+    }
+    document.documentElement.lang = initialLang() === 'zh' ? 'zh-CN' : 'en'
+  </script>
+  <link rel="preload" as="font" href="fonts/space-grotesk.woff2" type="font/woff2" crossorigin>
+  <link rel="stylesheet" href="site.css">
+  <script src="site.js" defer></script>
+</head>
+<body id="top">
+  <svg class="symbols" xmlns="http://www.w3.org/2000/svg" width="0" height="0" aria-hidden="true">
+    <symbol viewBox="0 0 24 24" id="i-win"><path fill="currentColor" stroke="none" d="M2 4.4 10 3.3v8H2zm9.4-1.3L22 1.6v9.7H11.4zM2 12.7h8v8L2 19.6zm9.4 0H22v9.7l-10.6-1.5z"/></symbol>
+    <symbol viewBox="0 0 24 24" id="i-play"><path d="M7 4.5 19.5 12 7 19.5Z" stroke-linejoin="round" fill="currentColor"/></symbol>
+    <symbol viewBox="0 0 24 24" id="i-lang"><circle cx="12" cy="12" r="9.5"/><ellipse cx="12" cy="12" rx="4" ry="9.5"/><path d="M3 12h18"/></symbol>
+    <symbol viewBox="0 0 24 24" id="i-down"><path d="m6 9 6 6 6-6"/></symbol>
+    <symbol viewBox="0 0 24 24" id="i-menu"><path d="M3 6h18m-18 6h18m-18 6h18"/></symbol>
+    <symbol viewBox="0 0 24 24" id="i-close"><path d="M5 5l14 14M19 5 5 19"/></symbol>
+    <symbol viewBox="0 0 24 24" id="i-copy"><rect x="8" y="8" width="13" height="13" rx="2"/><path d="M5 16a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2"/></symbol>
+    <symbol viewBox="0 0 24 24" id="i-check"><path d="m4 12 5 5 11-11"/></symbol>
+    <symbol viewBox="0 0 24 24" id="i-search"><circle cx="10" cy="10" r="7"/><path d="m15 15 6 6"/></symbol>
+    <symbol viewBox="0 0 24 24" id="i-windows"><rect x="3" y="7" width="14" height="14" rx="2"/><path d="M7 7V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2h-2M3 11h14"/></symbol>
+    <symbol viewBox="0 0 24 24" id="i-bell"><path d="M6 9a6 6 0 0 1 12 0c0 7 3 6 3 8H3c0-2 3-1 3-8M10 20q2 2 4 0"/></symbol>
+    <symbol viewBox="0 0 24 24" id="i-leaf"><path d="M5 18C-1 5 13 6 21 3c0 15-6 21-16 15ZM3 21l11-11"/></symbol>
+    <symbol viewBox="0 0 24 24" id="i-plus"><path d="M5 12h14M12 5v14"/></symbol>
+    <symbol viewBox="0 0 24 24" id="i-expand"><path d="M3 9V4a1 1 0 0 1 1-1h5M3 15v5a1 1 0 0 0 1 1h5m6-18h5a1 1 0 0 1 1 1v5m0 6v5a1 1 0 0 1-1 1h-5"/></symbol>
+    <symbol viewBox="0 0 24 24" id="i-wifi"><path d="M2 8q10-9 20 0M5 11.5q7-6 14 0M8 15q4-4 8 0M12 18.5h.1"/></symbol>
+    <symbol viewBox="0 0 24 24" id="i-volume"><path d="M3 9h4l5-4v14l-5-4H3zm13 0q3 3 0 6m3-9q6 6 0 12"/></symbol>
+    <symbol viewBox="0 0 24 24" id="i-battery"><rect x="2" y="6.5" width="17.8" height="11" rx="2"/><path d="M22 10v4"/><path d="M5 9h11v6H5z" stroke="none" fill="currentColor"/></symbol>
+    <symbol viewBox="0 0 24 24" id="i-download"><path d="M12 3v12m-5-5 5 5 5-5M3 15v4q0 2 2 2h14q2 0 2-2v-4"/></symbol>
+    <symbol viewBox="0 0 24 24" id="i-code"><path d="m4 6 6 6-6 6m9-1h7"/></symbol>
+  </svg>
+  <a class="skip" href="#main"><span lang="en">Skip to content</span><span lang="zh-CN">跳到正文</span></a>
+    <header class="wrap mast">
+      <a class="brand" href="#top"><img src="images/tray.svg" width="42" height="42" alt="">AGY Tray</a>
+      <nav id="nav" aria-label="Main navigation" data-zh-aria-label="主导航">
+        <a href="#features"><span lang="en">Features</span><span lang="zh-CN">功能预览</span></a>
+        <a href="#install"><span lang="en">Get started</span><span lang="zh-CN">快速开始</span></a>
+        <a href="https://github.com/Arcueid77/agy-windows-tray/blob/main/README.md#english" data-zh-href="https://github.com/Arcueid77/agy-windows-tray/blob/main/README.md"><span lang="en">Docs</span><span lang="zh-CN">使用文档</span></a>
+        <a href="#faq"><span lang="en">FAQ</span><span lang="zh-CN">常见问题</span></a>
+      </nav>
+      <div class="tools">
+        <div class="locale js-only">
+          <button class="locale-trigger" type="button" aria-expanded="false" aria-controls="languages" aria-label="EN · Change language" data-zh-aria-label="切换语言，简体中文"><svg class="icon lang" aria-hidden="true"><use href="#i-lang"/></svg><span lang="en">EN</span><span lang="zh-CN">简体中文</span><svg class="icon down" aria-hidden="true"><use href="#i-down"/></svg></button>
+          <div id="languages" class="popup" hidden>
+            <button type="button" data-lang="zh"><span lang="zh-Hans">简体中文</span></button>
+            <button type="button" data-lang="en"><span lang="en-US">English</span></button>
+            <button type="button" data-lang="auto"><span lang="en">Browser default</span><span lang="zh-CN">跟随浏览器</span></button>
+          </div>
+        </div>
+        <a class="github" href="https://github.com/Arcueid77/agy-windows-tray" aria-label="GitHub"><img src="images/github.svg" width="20" height="20" alt=""><span>GitHub</span></a>
+        <button type="button" class="hamburger js-only" aria-expanded="false" aria-controls="nav" aria-label="Navigation menu" data-zh-aria-label="导航菜单"><svg class="icon menu" aria-hidden="true"><use href="#i-menu"/></svg><svg class="icon close" aria-hidden="true"><use href="#i-close"/></svg></button>
+      </div>
+    </header>
+<main id="main">
+  <div class="sky">
+    <div class="stars" aria-hidden="true"></div>
+    <div class="scenery" aria-hidden="true">
+      <picture>
+        <source media="(min-width:741px)" srcset="images/summits-wide.png" width="720" height="180">
+        <img src="images/summits.png" width="492" height="180" alt="">
+      </picture>
+      <picture>
+        <source media="(min-width:741px)" srcset="images/harbour-wide.png" width="720" height="180">
+        <img src="images/harbour.png" width="492" height="180" alt="">
+      </picture>
+      <picture>
+        <source media="(min-width:741px)" srcset="images/observatory-wide.png" width="720" height="180">
+        <img src="images/observatory.png" width="492" height="180" alt="">
+      </picture>
+      <i class="spark beacon"></i>
+    </div>
+    <div class="meteor" aria-hidden="true"></div>
+      <section class="wrap hero" aria-labelledby="title">
+        <div class="pitch">
+          <p class="eyebrow"><i class="spark"></i><span lang="en">Windows tray for Antigravity</span><span lang="zh-CN">Antigravity 的 Windows 托盘助手</span></p>
+          <h1 id="title"><span lang="en">Every session,<br><em>at a glance</em></span><span lang="zh-CN">会话状态，<br><em>一眼看清</em></span><i class="pixel-stop"></i></h1>
+          <p class="lede"><span lang="en">See which tasks need attention. Find a session by title and jump back in from the Windows tray.</span><span lang="zh-CN">右键查看进度，找到等你确认的会话。<br>按标题搜索，点一下就能切回去。</span></p>
+          <div class="actions">
+            <a class="cta win-download" href="https://github.com/Arcueid77/agy-windows-tray/releases/latest"><svg class="icon win" aria-hidden="true"><use href="#i-win"/></svg><span lang="en">Download for Windows</span><span lang="zh-CN">下载 Windows 版</span></a>
+            <a class="cta play-demo" href="media/tray-demo.mp4"><svg class="icon play" aria-hidden="true"><use href="#i-play"/></svg><span lang="en">30s demo</span><span lang="zh-CN">看 30 秒演示</span></a>
+          </div>
+          <p class="requirements"><span lang="en">Sessions require</span><span lang="zh-CN">会话功能需要</span> <a href="#install">Powertools + Sidecar</a></p>
+        </div>
+        <div class="product">
+          <div class="display">
+            <a class="shot" href="images/recent-en.webp" data-zh-href="images/recent-zh.webp" data-shot="0" aria-label="Enlarge screenshot. Four recent Antigravity sessions and cached quota" data-zh-aria-label="放大截图。托盘面板中的四条近期会话和缓存额度"><img src="images/recent-en.webp" data-zh-src="images/recent-zh.webp" width="990" height="1200" alt="Four recent Antigravity sessions and cached quota" data-zh-alt="托盘面板中的四条近期会话和缓存额度" fetchpriority="high"></a>
+            <span class="active-row" aria-hidden="true"></span>
+          </div>
+          <div class="taskbar" aria-hidden="true">
+            <svg class="icon down" aria-hidden="true"><use href="#i-down"/></svg><span class="mini"><img src="images/tray.svg" width="31" height="31" alt=""></span>
+            <svg class="icon wifi" aria-hidden="true"><use href="#i-wifi"/></svg><svg class="icon volume" aria-hidden="true"><use href="#i-volume"/></svg><svg class="icon battery" aria-hidden="true"><use href="#i-battery"/></svg><time>21:08</time>
+          </div>
+        </div>
+      </section>
+  </div>
+  <div class="signals">
+    <div class="wrap signal-line" role="group" aria-label="Highlight a status in the preview" data-zh-aria-label="点选状态，在预览中高亮对应会话">
+      <span class="status-label"><span lang="en">Try a status</span><span lang="zh-CN">点选托盘状态</span></span>
+      <button type="button" data-state="0" aria-pressed="false"><i class="dot"></i><span lang="en">Running</span><span lang="zh-CN">运行中</span></button>
+      <button type="button" data-state="1" aria-pressed="false"><i class="dot"></i><span lang="en">Needs input</span><span lang="zh-CN">等待确认</span></button>
+      <button type="button" data-state="2" aria-pressed="false"><i class="dot"></i><span lang="en">Unread</span><span lang="zh-CN">未读</span></button>
+      <button type="button" data-state="3" aria-pressed="false"><i class="dot"></i><span lang="en">Error</span><span lang="zh-CN">异常</span></button>
+      <span class="disclaimer"><span lang="en">Sample sessions</span><span lang="zh-CN">面板使用演示数据</span></span>
+    </div>
+  </div>
+  <section class="wrap feature-section section" id="features" aria-labelledby="feature-title">
+    <div class="feature-copy">
+      <p class="eyebrow"><i class="spark"></i><span lang="en">Inside the panel</span><span lang="zh-CN">功能预览</span></p>
+      <h2 id="feature-title"><span lang="en">Right-click the tray</span><span lang="zh-CN">右键托盘，能做什么？</span></h2>
+      <div class="feature-list">
+        <div class="feature">
+          <h3><button type="button" id="pick-0" aria-controls="detail-0" aria-expanded="true"><svg class="icon search" aria-hidden="true"><use href="#i-search"/></svg><span lang="en">Find the right session</span><span lang="zh-CN">搜索会话，直接返回</span><svg class="icon plus" aria-hidden="true"><use href="#i-plus"/></svg></button></h3>
+          <div class="detail" id="detail-0">
+            <p><span lang="en">Press <kbd>Ctrl</kbd> + <kbd>K</kbd> in the panel and type part of a title. Select a match to switch sessions. The rings show the lowest remaining 5-hour and 7-day quotas when a recent cache is available.</span><span lang="zh-CN">在面板中按 <kbd>Ctrl</kbd> + <kbd>K</kbd>，输入标题里的几个字，选中结果即可跳转。底部圆环显示 5 小时和 7 天的最低剩余额度，只用最近 5 分钟的缓存。</span></p>
+            <a class="stage" href="images/query-en.webp" data-zh-href="images/query-zh.webp" data-shot="1" aria-label="Enlarge preview. Search results for “preview” with 76% and 42% remaining" data-zh-aria-label="点击截图放大。搜索“预览”后找到“部署预览站”，额度剩余 76% 和 42%">
+              <span class="shot"><img src="images/query-en.webp" data-zh-src="images/query-zh.webp" width="990" height="765" alt="Search results for “preview” with 76% and 42% remaining" data-zh-alt="搜索“预览”后找到“部署预览站”，额度剩余 76% 和 42%" loading="lazy"></span>
+              <span class="hint"><svg class="icon expand" aria-hidden="true"><use href="#i-expand"/></svg><span lang="en">Enlarge preview</span><span lang="zh-CN">点击截图放大</span></span>
+            </a>
+          </div>
+        </div>
+        <div class="feature">
+          <h3><button type="button" id="pick-1" aria-controls="detail-1" aria-expanded="true"><svg class="icon windows" aria-hidden="true"><use href="#i-windows"/></svg><span lang="en">Bring back your windows</span><span lang="zh-CN">收起窗口，原处继续</span><svg class="icon plus" aria-hidden="true"><use href="#i-plus"/></svg></button></h3>
+          <div class="detail" id="detail-1">
+            <p><span lang="en">Use the eye icon to hide one window or hide them all in one click. Double-click the tray icon to bring every hidden window back without reloading.</span><span lang="zh-CN">点行尾的眼睛单独隐藏，也能一次收起所有窗口。双击托盘图标就能恢复全部窗口，继续之前的工作，无需重新加载页面。</span></p>
+            <a class="stage" href="images/hidden-en.webp" data-zh-href="images/hidden-zh.webp" data-shot="2" aria-label="Enlarge preview. Two hidden windows with Restore all available" data-zh-aria-label="点击截图放大。两个已隐藏的窗口和“恢复全部”按钮">
+              <span class="shot"><img src="images/hidden-en.webp" data-zh-src="images/hidden-zh.webp" width="990" height="725" alt="Two hidden windows with Restore all available" data-zh-alt="两个已隐藏的窗口和“恢复全部”按钮" loading="lazy"></span>
+              <span class="hint"><svg class="icon expand" aria-hidden="true"><use href="#i-expand"/></svg><span lang="en">Enlarge preview</span><span lang="zh-CN">点击截图放大</span></span>
+            </a>
+          </div>
+        </div>
+        <div class="feature">
+          <h3><button type="button" id="pick-2" aria-controls="detail-2" aria-expanded="true"><svg class="icon bell" aria-hidden="true"><use href="#i-bell"/></svg><span lang="en">Keep the dot, mute alerts</span><span lang="zh-CN">只看状态，免打扰</span><svg class="icon plus" aria-hidden="true"><use href="#i-plus"/></svg></button></h3>
+          <div class="detail" id="detail-2">
+            <p><span lang="en">Turn on Do not disturb to keep the status dot without the alerts. You can also change a single click from restoring Antigravity to opening the tray panel.</span><span lang="zh-CN">开启免打扰，保留托盘状态点，停用任务通知。左键单击默认唤醒窗口，也可以改成打开面板。</span></p>
+            <a class="stage" href="images/quiet-en.webp" data-zh-href="images/quiet-zh.webp" data-shot="3" aria-label="Enlarge preview. Tray settings with Do not disturb enabled and left-click set to Panel" data-zh-aria-label="点击截图放大。已开启免打扰，左键单击设为面板">
+              <span class="shot"><img src="images/quiet-en.webp" data-zh-src="images/quiet-zh.webp" width="990" height="1300" alt="Tray settings with Do not disturb enabled and left-click set to Panel" data-zh-alt="已开启免打扰，左键单击设为面板" loading="lazy"></span>
+              <span class="hint"><svg class="icon expand" aria-hidden="true"><use href="#i-expand"/></svg><span lang="en">Enlarge preview</span><span lang="zh-CN">点击截图放大</span></span>
+            </a>
+          </div>
+        </div>
+        <div class="feature">
+          <h3><button type="button" id="pick-3" aria-controls="detail-3" aria-expanded="true"><svg class="icon leaf" aria-hidden="true"><use href="#i-leaf"/></svg><span lang="en">Go lightweight</span><span lang="zh-CN">只想最小化到托盘？</span><svg class="icon plus" aria-hidden="true"><use href="#i-plus"/></svg></button></h3>
+          <div class="detail" id="detail-3">
+            <p><span lang="en">Lightweight mode turns off input hooks and the local browser connection. Minimize, restore and the optional keyboard shortcut still work.</span><span lang="zh-CN">打开轻量模式，关闭键鼠钩子和本机调试连接。依然可以最小化到托盘、手动恢复或使用可选快捷键。</span></p>
+            <a class="stage" href="images/lightweight-en.webp" data-zh-href="images/lightweight-zh.webp" data-shot="4" aria-label="Enlarge preview. Lightweight mode with a single hidden window" data-zh-aria-label="点击截图放大。轻量模式下的单窗口状态卡片">
+              <span class="shot"><img src="images/lightweight-en.webp" data-zh-src="images/lightweight-zh.webp" width="990" height="510" alt="Lightweight mode with a single hidden window" data-zh-alt="轻量模式下的单窗口状态卡片" loading="lazy"></span>
+              <span class="hint"><svg class="icon expand" aria-hidden="true"><use href="#i-expand"/></svg><span lang="en">Enlarge preview</span><span lang="zh-CN">点击截图放大</span></span>
+            </a>
+          </div>
+        </div>
+      </div>
+    </div>
+  </section>
+  <section class="install-section" id="install" aria-labelledby="install-title">
+    <div class="wrap section start-grid">
+      <div class="intro">
+        <p class="eyebrow"><i class="spark"></i><span lang="en">Get started</span><span lang="zh-CN">快速开始</span></p>
+        <h2 id="install-title"><span lang="en">Choose your setup</span><span lang="zh-CN">选择安装方式</span></h2>
+        <p><span lang="en">For sessions and task status, start with Powertools. For window controls alone, run the standalone app.</span><span lang="zh-CN">想看会话状态，用 Powertools 安装。只需要收起和恢复窗口，解压后独立运行就行。</span></p>
+        <a class="cta win-download" href="https://github.com/Arcueid77/agy-windows-tray/releases/latest"><svg class="icon win" aria-hidden="true"><use href="#i-win"/></svg><span lang="en">Download for Windows</span><span lang="zh-CN">下载 Windows 版</span></a>
+        <p class="compat">Windows 10 22H2 / 11 x64<br>.NET Framework 4.8</p>
+      </div>
+      <div class="routes">
+        <div class="tablist js-only" role="tablist" aria-label="Installation method" data-zh-aria-label="安装方式">
+          <button id="route-0" type="button" role="tab" aria-selected="true" aria-controls="steps-0"><span lang="en">Powertools</span><span lang="zh-CN">Powertools</span></button>
+          <button id="route-1" type="button" role="tab" aria-selected="false" aria-controls="steps-1"><span lang="en">Standalone</span><span lang="zh-CN">独立运行</span></button>
+          <button id="route-2" type="button" role="tab" aria-selected="false" aria-controls="steps-2"><span lang="en">PowerShell</span><span lang="zh-CN">手动安装</span></button>
+        </div>
+        <div class="instructions" id="steps-0" role="tabpanel" aria-labelledby="route-0" tabindex="0">
+          <h3 class="fallback"><span lang="en">Powertools</span><span lang="zh-CN">Powertools</span></h3>
+          <ol>
+              <li><span lang="en">In <a href="https://github.com/WhiteBr1ck/agy-powertools">Powertools</a>, open Settings › Advanced features › Companion plugins.</span><span lang="zh-CN">打开 <a href="https://github.com/WhiteBr1ck/agy-powertools">Powertools</a> 的「设置 › 高级功能 › 插件的插件」。</span></li>
+              <li><span lang="en">Find <strong>agy-powertools-mods-windows-tray</strong>. Select <strong>+</strong>, then copy the Agent installation prompt.</span><span lang="zh-CN">找到 <strong>agy-powertools-mods-windows-tray</strong>，点「＋」，选择「复制 Agent 安装提示词」。</span></li>
+              <li><span lang="en">Paste the full prompt into your Agent. When installation finishes, save your work and restart Antigravity.</span><span lang="zh-CN">把完整提示词粘贴给 Agent 执行。安装完成后，保存工作并重启 Antigravity。</span></li>
+            </ol><p class="aside"><span lang="en">Session status and quota need a compatible Powertools adapter and the Node.js Sidecar. Node.js 24 is recommended.</span><span lang="zh-CN">会话和额度需要兼容的 Powertools 接口与 Node.js Sidecar，建议使用 Node.js 24。</span></p>
+        </div>
+        <div class="instructions" id="steps-1" role="tabpanel" aria-labelledby="route-1" tabindex="0">
+          <h3 class="fallback"><span lang="en">Standalone</span><span lang="zh-CN">独立运行</span></h3>
+          <ol>
+              <li><span lang="en">Download the Windows x64 ZIP from <a href="https://github.com/Arcueid77/agy-windows-tray/releases/latest">Releases</a>.</span><span lang="zh-CN">从 <a href="https://github.com/Arcueid77/agy-windows-tray/releases/latest">正式版下载页</a>选择文件名以 <strong>windows-x64.zip</strong> 结尾的压缩包。</span></li>
+              <li><span lang="en">Extract the archive. Double-click <strong>AgyWindowsTray.exe</strong> in the extracted folder.</span><span lang="zh-CN">解压，在文件夹内双击 <strong>AgyWindowsTray.exe</strong>。</span></li>
+              <li><span lang="en">Minimize Antigravity. Click its tray icon to restore the window, or right-click to open the panel.</span><span lang="zh-CN">最小化 Antigravity。左键点托盘图标恢复窗口，右键打开面板。</span></li>
+            </ol><p class="aside"><span lang="en">Standalone mode handles windows. Use the Powertools installation for session status, navigation and quota.</span><span lang="zh-CN">独立运行可管理窗口。要查看会话、跳转和额度，请通过 Powertools 安装。</span></p>
+        </div>
+        <div class="instructions" id="steps-2" role="tabpanel" aria-labelledby="route-2" tabindex="0">
+          <h3 class="fallback"><span lang="en">PowerShell</span><span lang="zh-CN">手动安装</span></h3>
+          <ol>
+              <li><span lang="en">Download the <a href="https://github.com/Arcueid77/agy-windows-tray/releases/latest">Windows x64 ZIP</a> and extract it.</span><span lang="zh-CN">下载 <a href="https://github.com/Arcueid77/agy-windows-tray/releases/latest">Windows x64 压缩包</a>并解压。</span></li>
+              <li><span lang="en">Open PowerShell in the folder containing <strong>AgyWindowsTray.exe</strong>.</span><span lang="zh-CN">在包含 <strong>AgyWindowsTray.exe</strong> 的目录打开 PowerShell。</span></li>
+              <li><span lang="en">Run the install command below, save your work and restart Antigravity.</span><span lang="zh-CN">运行下方的安装命令，保存工作并重启 Antigravity。</span></li>
+            </ol><div class="command"><code>.\manage.ps1 -Action Install</code><button type="button" class="js-only" aria-label="Copy command" data-zh-aria-label="复制命令"><svg class="icon copy" aria-hidden="true"><use href="#i-copy"/></svg><svg class="icon check" aria-hidden="true"><use href="#i-check"/></svg></button></div><p class="aside"><span lang="en">This installs the companion alongside Powertools for the current user. See the FAQ for upgrades.</span><span lang="zh-CN">此命令将插件安装到当前用户的插件目录，与 Powertools 并排放置。升级步骤见常见问题。</span></p>
+        </div>
+      </div>
+    </div>
+  </section>
+  <section class="wrap section faq" id="faq" aria-labelledby="faq-title">
+    <div class="intro">
+      <p class="eyebrow"><i class="spark"></i><span lang="en">Help</span><span lang="zh-CN">使用帮助</span></p>
+      <h2 id="faq-title"><span lang="en">Common questions</span><span lang="zh-CN">常见问题</span></h2>
+      <a class="link" href="https://github.com/Arcueid77/agy-windows-tray/issues"><span lang="en">Report an issue</span><span lang="zh-CN">反馈问题</span></a>
+    </div>
+    <div class="questions">
+      <details>
+        <summary><span lang="en">Why do I only see windows?</span><span lang="zh-CN">为什么面板里只有窗口？</span><svg class="icon plus" aria-hidden="true"><use href="#i-plus"/></svg></summary>
+        <p><span lang="en">A standalone EXE, lightweight mode or a missing Sidecar connection leaves window controls available. For recent sessions, install beside Powertools, turn off lightweight mode and restart Antigravity. If the client cannot switch sessions, clicking an entry only wakes its window.</span><span lang="zh-CN">独立运行、轻量模式或 Sidecar 未连接时，面板会保留窗口操作。要查看近期会话，请确认已并排安装 Powertools 和托盘插件，关闭轻量模式并重启 Antigravity。客户端不支持跳转时，面板会标注「仅唤醒窗口」。</span></p>
+      </details>
+      <details>
+        <summary><span lang="en">Does hiding a window keep my tasks running?</span><span lang="zh-CN">窗口收起来，任务还会运行吗？</span><svg class="icon plus" aria-hidden="true"><use href="#i-plus"/></svg></summary>
+        <p><span lang="en">The helper hides the original window. Antigravity controls task execution and persistence. Quitting the client is different from hiding a window.</span><span lang="zh-CN">助手只隐藏原窗口，任务能否继续运行或保留由 Antigravity 决定。需要稍后回来时，请用「隐藏窗口」，不要点「退出 Antigravity」。</span></p>
+      </details>
+      <details>
+        <summary><span lang="en">Why are there two tray icons?</span><span lang="zh-CN">为什么有两个托盘图标？</span><svg class="icon plus" aria-hidden="true"><use href="#i-plus"/></svg></summary>
+        <p><span lang="en">The client’s Run in background setting can create a second icon. You can turn that option off in Antigravity and keep the helper.</span><span lang="zh-CN">Antigravity 的 Run in background 也可能创建一个托盘图标。只想保留助手时，可在客户端设置里关掉该选项。</span></p>
+      </details>
+      <details>
+        <summary><span lang="en">What does the helper read?</span><span lang="zh-CN">助手会读取对话或账户凭据吗？</span><svg class="icon plus" aria-hidden="true"><use href="#i-plus"/></svg></summary>
+        <p><span lang="en">It runs with standard user permissions. The Sidecar connects only to 127.0.0.1 and shares short titles and status data. Conversation text, account IDs and credentials stay out of the pipe. Optional input hooks handle close and Alt+F4. Lightweight mode disables both hooks and the connection.</span><span lang="zh-CN">助手以普通用户权限运行。Sidecar 只连接本机 127.0.0.1，传递标题摘要、状态等信息，不传递对话正文、账户 ID 或凭据。关闭按钮和 Alt+F4 可用键鼠钩子处理，轻量模式会关闭钩子和调试连接。</span></p>
+      </details>
+      <details>
+        <summary><span lang="en">Where did my quota rings go?</span><span lang="zh-CN">为什么有时看不到额度？</span><svg class="icon plus" aria-hidden="true"><use href="#i-plus"/></svg></summary>
+        <p><span lang="en">The rings use cached percentages for the last five minutes. If the cache is empty or older, the rings disappear. AGY Tray never requests a refresh.</span><span lang="zh-CN">面板只显示 5 分钟内的有效缓存，过期或没有缓存就隐藏额度栏。助手不会主动请求刷新额度。</span></p>
+      </details>
+      <details>
+        <summary><span lang="en">How do I upgrade or uninstall?</span><span lang="zh-CN">怎么升级或卸载？</span><svg class="icon plus" aria-hidden="true"><use href="#i-plus"/></svg></summary>
+        <p><span lang="en">Updates are manual. To upgrade an installed copy, run the first command from the new ZIP’s extracted folder, then restart Antigravity. To uninstall, run the second command from the installed folder. For a portable copy, restore all windows, quit the helper and remove its folder.</span><span lang="zh-CN">助手不会自动更新。升级插件时，在新版解压目录运行第一条命令，保留设置，随后重启 Antigravity。卸载插件时，在已安装目录运行第二条命令。独立版恢复窗口、退出助手后即可删除对应文件夹。</span></p><div class="command"><code>.\manage.ps1 -Action Upgrade</code><button type="button" class="js-only" aria-label="Copy command" data-zh-aria-label="复制命令"><svg class="icon copy" aria-hidden="true"><use href="#i-copy"/></svg><svg class="icon check" aria-hidden="true"><use href="#i-check"/></svg></button></div><div class="command"><code>.\manage.ps1 -Action Uninstall</code><button type="button" class="js-only" aria-label="Copy command" data-zh-aria-label="复制命令"><svg class="icon copy" aria-hidden="true"><use href="#i-copy"/></svg><svg class="icon check" aria-hidden="true"><use href="#i-check"/></svg></button></div>
+      </details>
+      <details>
+        <summary><span lang="en">How do I restore hidden windows after a crash?</span><span lang="zh-CN">助手意外停止，怎样找回窗口？</span><svg class="icon plus" aria-hidden="true"><use href="#i-plus"/></svg></summary>
+        <p><span lang="en">Open PowerShell next to the same executable and run this command. If you used a custom home directory, pass the same <code>--home</code> setting.</span><span lang="zh-CN">在原助手所在的目录打开 PowerShell，执行以下命令。用自定义目录启动过助手时，需带上同样的 <code>--home</code> 参数。</span></p><div class="command"><code>.\AgyWindowsTray.exe --restore</code><button type="button" class="js-only" aria-label="Copy command" data-zh-aria-label="复制命令"><svg class="icon copy" aria-hidden="true"><use href="#i-copy"/></svg><svg class="icon check" aria-hidden="true"><use href="#i-check"/></svg></button></div>
+      </details>
+    </div>
+  </section>
+</main>
+<footer class="wrap footer">
+  <div><a class="brand" href="#top"><img src="images/tray.svg" width="42" height="42" alt="">AGY Tray</a><p><span lang="en">An independent open-source companion by Arcueid77.</span><span lang="zh-CN">由 Arcueid77 独立维护的开源托盘助手。</span></p></div>
+  <div class="links">
+    <a href="https://github.com/Arcueid77/agy-windows-tray">GitHub</a><a href="https://github.com/Arcueid77/agy-windows-tray/blob/main/README.md#english" data-zh-href="https://github.com/Arcueid77/agy-windows-tray/blob/main/README.md"><span lang="en">Docs</span><span lang="zh-CN">使用文档</span></a>
+    <a href="https://github.com/Arcueid77/agy-windows-tray/releases"><span lang="en">Releases</span><span lang="zh-CN">更新记录</span></a>
+    <a href="https://github.com/Arcueid77/agy-windows-tray/blob/main/LICENSE">MIT</a>
+    <a href="#top"><span lang="en">Back to top</span><span lang="zh-CN">返回顶部</span></a>
+  </div>
+</footer>
+<dialog id="viewer" aria-labelledby="modal-title">
+  <div class="modal-body">
+    <div class="modal-bar">
+      <strong id="modal-title"></strong>
+      <button class="dismiss" type="button" autofocus aria-label="Close preview" data-zh-aria-label="关闭预览"><svg class="icon close" aria-hidden="true"><use href="#i-close"/></svg></button>
+    </div>
+    <div class="viewport"><img alt="" id="large" hidden><video controls playsinline preload="none" hidden aria-label="AGY Tray" aria-describedby="video-alt"></video></div>
+    <div class="controls">
+      <button id="prev" type="button"><span lang="en">Previous</span><span lang="zh-CN">上一张</span></button>
+      <button id="zoom" type="button" aria-pressed="false"><svg class="icon expand" aria-hidden="true"><use href="#i-expand"/></svg><span lang="en">Zoom</span><span lang="zh-CN">放大</span></button>
+      <button id="next" type="button"><span lang="en">Next</span><span lang="zh-CN">下一张</span></button>
+    </div>
+    <p id="video-alt" hidden><span lang="en">Chinese demo with music. Find a session, restore windows, set click behavior, then install via Powertools or the standalone ZIP.</span><span lang="zh-CN">中文演示，配乐无旁白。查看会话、恢复窗口、设置左键行为，以及通过 Powertools 或独立压缩包安装。</span></p>
+  </div>
+</dialog>
+<p id="notice" role="status"></p>
+</body>
+</html>

@@ -1,6 +1,6 @@
 # Antigravity Windows Tray
 
-[下载 Windows x64 版](https://github.com/Arcueid77/agy-windows-tray/releases/latest) · [English](#english) · [v3.2 更新记录](releases/v3.2.md)
+[功能演示与安装指南](https://arcueid77.github.io/agy-windows-tray/?lang=zh) · [下载 Windows x64 版](https://github.com/Arcueid77/agy-windows-tray/releases/latest) · [English](#english) · [v3.2 更新记录](releases/v3.2.md)
 
 把 Antigravity 原窗口收进系统托盘，返回时无需重新加载页面。**右键打开快捷面板，左键默认唤醒窗口**。有兼容的 Powertools 和 Sidecar 时，面板直接列出近期与活跃会话。任务的运行与保留由客户端负责。
 
@@ -108,6 +108,8 @@ Windows 自带 Framework64 C# 编译器生成 ZIP 和 SHA-256 至 `dist\`。测�
 `-Headless` 在隔离的 Win32 桌面测试面板、窗口恢复和设置，并运行打包后的 Sidecar 测试。添加 `-PreviewDirectory .\dist\preview -PreviewCulture zh-CN` 可用示例数据渲染面板，英文使用 `en-US`。完整测试还会启动隔离配置及测试窗口，使用真实 Win32 托盘和子进程管道，自绘按钮与任务信号由模拟 CDP 提供。CI 对 main、PR 和版本标签构建并测试。与清单版本匹配的发布标签通过检查后会发布 ZIP 和校验文件。
 
 ## English
+
+[Feature tour and installation guide](https://arcueid77.github.io/agy-windows-tray/?lang=en)
 
 Windows 10 22H2 / 11 x64 with .NET Framework 4.8. Extract the [latest Windows ZIP](https://github.com/Arcueid77/agy-windows-tray/releases/latest). Run the EXE for standalone window management or use `.\manage.ps1 -Action Install` to install beside Powertools. For upgrades run `.\manage.ps1 -Action Upgrade` from the new ZIP. Restart Antigravity when ready. Run `.\manage.ps1 -Action Uninstall` in the installed folder to restore windows and remove the companion.
 
