@@ -10,7 +10,7 @@ namespace AgyWindowsTray
         private const uint NotificationFlags = 1 | 2 | 4; // message, icon, tooltip
         private readonly uint taskbarCreated = Windows.RegisterWindowMessage("TaskbarCreated");
         private readonly Action restore, popup, exit;
-        internal Action NotificationClick, Resume, DoubleClick;
+        internal Action NotificationClick, Resume, SingleClick, DoubleClick;
         internal bool Shortcut;
         private IntPtr badge, original;
         private Activity drawn;
@@ -129,7 +129,7 @@ namespace AgyWindowsTray
                     if (message.WParam.ToInt64() == 1)
                     {
                         long eventId = message.LParam.ToInt64();
-                        // Restore on the first UP, without waiting for a double-click.
+                        // Dispatch the single-click action on the first UP, without waiting for a double-click.
                         // Explorer sends a second UP after DBLCLK. Ignore only that UP.
                         if (eventId == Windows.WmLeftDown) ignoreRelease = false;
                         else if (eventId == Windows.WmLeftDblClk)
@@ -140,7 +140,7 @@ namespace AgyWindowsTray
                         else if (eventId == Windows.WmLeftUp)
                         {
                             if (ignoreRelease) { ignoreRelease = false; return; }
-                            if (Ready) restore();
+                            if (Ready) (SingleClick ?? restore)();
                         }
                         else if (eventId == 0x405 || eventId == Windows.WmRightUp)
                         {

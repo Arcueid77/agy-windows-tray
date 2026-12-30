@@ -71,6 +71,7 @@ namespace AgyWindowsTray
 
             var unused = dispatcher.Handle;
             window = new TrayWindow(appIcon != null ? appIcon.Handle : SystemIcons.Application.Handle, Restore, Popup, ExitThread);
+            window.SingleClick = delegate { if (options.ClickPanel) Popup(); else Restore(); };
             window.DoubleClick = delegate { DismissPanel(); RestoreWindows(null); };
             window.NotificationClick = delegate { if (notification != null) SelectWindow(notification); };
             window.Resume = delegate { events.Dirty = true; Resume(); };

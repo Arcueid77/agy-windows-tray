@@ -1,7 +1,7 @@
 {
   "name": "agy-powertools-mods-windows-tray",
   "displayName": "Antigravity Windows Tray",
-  "version": "3.1.1",
+  "version": "3.2.0",
   "author": "Arcueid77",
-  "description": "Left-click to restore Antigravity. Right-click for a theme-aware panel with window search, task status, cached quota and tray settings."
+  "description": "Browse recent sessions and task status, search or restore windows, and check cached quota from a theme-aware Windows tray panel."
 }

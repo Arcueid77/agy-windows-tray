@@ -13,6 +13,42 @@ namespace AgyWindowsTray
         internal string Title;
         internal bool Hidden, Minimized, Finished;
         internal Activity State;
+        internal int PageId, Operation, WindowNumber;
+        internal bool CanNavigate, Current;
+        internal bool IsSession { get { return Operation > 0; } }
+        internal readonly List<PanelRow> Sessions = new List<PanelRow>();
+
+        internal void ReadSessions(Report report)
+        {
+            if (report.id <= 0 || report.sessions == null || report.sessions.Length > 12) return;
+            foreach (var item in report.sessions)
+            {
+                if (item == null || !item.Valid || Sessions.Any(r => r.Operation == item.op)) continue;
+                string title = item.title.Replace('\r', ' ').Replace('\n', ' ').Replace('\t', ' ').Trim();
+                Sessions.Add(new PanelRow {
+                    Window = Window, Hidden = Hidden, Minimized = Minimized, WindowNumber = WindowNumber,
+                    PageId = report.id, Operation = item.op, CanNavigate = report.canNavigate, Current = item.current,
+                    Title = title.Length == 0 ? Program.Text("Untitled session", "未命名会话") : title,
+                    Finished = item.state == "finished", Seconds = item.seconds,
+                    State = item.state == "finished" ? Activity.Idle : Report.ParseStatus(item.state)
+                });
+            }
+        }
+
+        internal bool SameTarget(PanelRow other)
+        {
+            return other != null && Window.Matches(other.Window) && PageId == other.PageId && Operation == other.Operation;
+        }
+
+        internal string Hint
+        {
+            get
+            {
+                if (!IsSession) return Program.Text("Click to wake this window", "点击唤醒窗口");
+                return CanNavigate ? Program.Text("Click to open this session", "点击切换到此会话") :
+                    Program.Text("Status only. Click to wake the window.", "仅展示状态，点击唤醒窗口");
+            }
+        }
         internal long Seconds = -1;
 
         internal static string CleanTitle(string caption)
@@ -28,6 +64,7 @@ namespace AgyWindowsTray
         {
             get
             {
+                if (IsSession && State == Activity.Unknown) return Program.Text("Recent", "近期");
                 if (Finished) return Program.Text("Task ended", "任务已结束");
                 switch (State)
                 {
@@ -54,10 +91,10 @@ namespace AgyWindowsTray
         {
             get
             {
-                if (Seconds < 0 || State == Activity.Unknown || (State == Activity.Idle && !Finished)) return "";
+                if (Seconds < 0 || (!IsSession && (State == Activity.Unknown || (State == Activity.Idle && !Finished)))) return "";
                 if (Seconds < 60) return Seconds + "s";
                 if (Seconds < 3600) return Seconds / 60 + "m";
-                if (Seconds < 86400) return Seconds / 3600 + "h " + Seconds % 3600 / 60 + "m";
+                if (Seconds < 86400) return Seconds / 3600 + "h" + (Seconds % 3600 < 60 ? "" : " " + Seconds % 3600 / 60 + "m");
                 return Seconds / 86400 + "d " + Seconds % 86400 / 3600 + "h";
             }
         }
@@ -91,17 +128,26 @@ namespace AgyWindowsTray
             return value >= 0 && value <= 100 ? value : null;
         }
 
+        internal bool HasSessions { get { return HasBridge && !Light && Windows.Any(r => r.Sessions.Count != 0); } }
+        internal bool Compact { get { return !HasSessions && Windows.Count <= 1; } }
+
         internal List<PanelRow> Rows(bool tasks)
         {
-            if (!tasks) return Windows.OrderByDescending(r => r.Hidden).ToList();
-            return Windows.OrderByDescending(r => r.State).ThenByDescending(r => r.Finished).ToList();
+            var items = new List<PanelRow>();
+            foreach (var window in Windows)
+            {
+                if (HasBridge && !Light && window.Sessions.Count > 0) items.AddRange(window.Sessions);
+                else items.Add(window);
+            }
+            if (tasks) return items.OrderByDescending(r => r.State).ThenByDescending(r => r.Finished).ToList();
+            return HasSessions ? items : items.OrderByDescending(r => r.Hidden).ToList();
         }
     }
 
     internal enum PanelCommand
     {
         Select, Hide, RestoreAll, HideAll, RestoreLatest, Diagnostics, Restart, Exit, Quit,
-        Minimize, Close, AltF4, WhenBusy, Startup, RecentOnly, Hotkey, Notify, Quiet, Light
+        Minimize, Close, AltF4, WhenBusy, Startup, ClickPanel, RecentOnly, Hotkey, Notify, Quiet, Light
     }
 
     internal sealed class PanelOption
@@ -139,7 +185,8 @@ namespace AgyWindowsTray
             new PanelOption(PanelCommand.AltF4, "Hide on Alt+F4", "按 Alt+F4 时隐藏", s => s.HideOnAltF4, (s,b) => s.HideOnAltF4 = b),
             new PanelOption(PanelCommand.WhenBusy, "Only auto-hide during tasks", "仅在任务进行时自动隐藏", s => s.OnlyWhenBusy, (s,b) => s.OnlyWhenBusy = b),
             new PanelOption(PanelCommand.Startup, "Hide on startup", "启动时隐藏", s => s.HideAtStartup, (s,b) => s.HideAtStartup = b),
-            new PanelOption(PanelCommand.RecentOnly, "Single click restores only the latest", "单击只恢复最近隐藏的窗口", s => s.RestoreRecent, (s,b) => s.RestoreRecent = b),
+            new PanelOption(PanelCommand.ClickPanel, "Left-click tray icon", "左键单击托盘图标", s => s.ClickPanel, (s,b) => s.ClickPanel = b),
+            new PanelOption(PanelCommand.RecentOnly, "Left click restores latest only", "左键仅恢复最近隐藏窗口", s => s.RestoreRecent, (s,b) => s.RestoreRecent = b),
             new PanelOption(PanelCommand.Hotkey, "Restore with Ctrl+Alt+A", "Ctrl+Alt+A 唤醒", s => s.Hotkey, (s,b) => s.Hotkey = b),
             new PanelOption(PanelCommand.Notify, "Task notifications", "任务状态通知", s => s.Notify, (s,b) => s.Notify = b),
             new PanelOption(PanelCommand.Quiet, "Do not disturb", "免打扰", s => s.Quiet, (s,b) => s.Quiet = b),
@@ -168,7 +215,7 @@ namespace AgyWindowsTray
                 var page = pages.For(windowItem);
                 if (page != null && !PageMap.TitlesMatch(title, page.Report.title)) page = null;
                 var row = new PanelRow {
-                    Window = windowItem, Hidden = hidden, Minimized = !hidden && Windows.IsIconic(windowItem.Hwnd),
+                    Window = windowItem, WindowNumber = data.Windows.Count + 1, Hidden = hidden, Minimized = !hidden && Windows.IsIconic(windowItem.Hwnd),
                     Title = PanelRow.CleanTitle(page == null ? title : page.Report.title)
                 };
                 int unread = page == null ? PageMap.UnreadFrom(title) : page.Report.unread;
@@ -181,6 +228,7 @@ namespace AgyWindowsTray
                     row.Seconds = Math.Max(0, now - page.StateSince) / Stopwatch.Frequency;
                     row.Finished = page.JustFinished && row.Seconds < 300;
                     data.ReadQuota(page.Report, utc);
+                    if (!Light) row.ReadSessions(page.Report);
                 }
                 if (unread > 0 && (row.State == Activity.Unknown || row.State == Activity.Idle)) row.State = Activity.Unread;
                 data.Windows.Add(row);
@@ -202,7 +250,7 @@ namespace AgyWindowsTray
             // Keep focus on the new panel and show the current eye actions.
             activate = null;
             recovery.ReleaseStaleOrShown();
-            if (panel == null || panel.IsDisposed) panel = new TrayPanel(PanelAction);
+            if (panel == null || panel.IsDisposed) panel = new TrayPanel(PanelAction, SelectSession);
             visible = targets.DesktopWindows();
             panel.Open(anchor, ReadPanel());
         }
@@ -217,6 +265,19 @@ namespace AgyWindowsTray
             if (panel != null && panel.Visible) panel.UpdateData(ReadPanel());
         }
 
+        private void SelectSession(PanelRow row)
+        {
+            DismissPanel();
+            if (quitting || !window.Ready || !Windows.Same(row.Window)) return;
+            SelectWindow(row.Window);
+            if (!row.CanNavigate || Light || !bridgeActive) return;
+            var page = pages.Find(row.PageId);
+            if (page == null || !page.Window.Matches(row.Window) || !page.Report.canNavigate ||
+                !PageMap.TitlesMatch(Windows.Title(row.Window.Hwnd), page.Report.title) ||
+                page.Report.sessions == null || !page.Report.sessions.Any(s => s != null && s.Valid && s.op == row.Operation)) return;
+            bridge.Send("select " + row.PageId + " " + row.Operation);
+        }
+
         private void PanelAction(PanelCommand command, WindowIdentity item)
         {
             if (quitting || !window.Ready) { DismissPanel(); return; }
@@ -226,12 +287,7 @@ namespace AgyWindowsTray
                 case PanelCommand.Diagnostics: DismissPanel(); Diagnostics(); return;
                 case PanelCommand.Restart: DismissPanel(); restart = true; ExitThread(); return;
                 case PanelCommand.Exit: DismissPanel(); ExitThread(); return;
-                case PanelCommand.Quit:
-                    DismissPanel();
-                    if (MessageBox.Show(T("Restore all hidden windows and quit Antigravity?", "恢复所有隐藏窗口并退出 Antigravity？"),
-                        Program.Caption, MessageBoxButtons.YesNo, MessageBoxIcon.Question, MessageBoxDefaultButton.Button2) == DialogResult.Yes)
-                        QuitAntigravity();
-                    return;
+                case PanelCommand.Quit: DismissPanel(); QuitAntigravity(); return;
                 case PanelCommand.Select: DismissPanel(); SelectWindow(item); return;
                 case PanelCommand.Hide: Hide(item); break;
                 case PanelCommand.HideAll: DismissPanel(); HideAll(); return;

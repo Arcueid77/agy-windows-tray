@@ -22,11 +22,25 @@ namespace AgyWindowsTray
                 return;
             }
             PanelArt.BrandMark(g, 17, 14);
-            art.Label(g, "Antigravity", art.Brand, palette.Ink, 49, 6, 159, 39);
-            if (data.Unread > 0)
+            art.Label(g, "Antigravity", art.Brand, palette.Ink, 49, 6, 112, 39);
+            if (data.Light)
+            {
+                bool both = data.Unread > 0;
+                int left = both ? 146 : 165, width = both ? 78 : 100;
+                PanelArt.Fill(g, palette.Primary, left, 14, width, 26, 13);
+                art.Label(g, T(both ? "Light on" : "Lightweight on", "轻量已开启"), art.Small, palette.Background,
+                    left, 13, width, 26, StringAlignment.Center);
+                if (both)
+                {
+                    var tone = palette.Tone(Activity.Unread);
+                    PanelArt.Icon(g, "Unread", tone, 235, 27, 12);
+                    art.Label(g, data.Unread > 99 ? "99+" : data.Unread.ToString(), art.Number, tone, 242, 9, 32, 34);
+                }
+            }
+            else if (data.Unread > 0)
             {
                 string count = data.Unread > 999 ? "999+" : data.Unread.ToString();
-                art.Label(g, count + T(" unread", " 条未读"), art.Small, palette.Primary, 198, 9, 104, 34, StringAlignment.Far);
+                art.Label(g, count + T(" unread", " 条未读"), art.Small, palette.Tone(Activity.Unread), 158, 9, 106, 34, StringAlignment.Far);
             }
             if (searching)
             {
@@ -35,15 +49,26 @@ namespace AgyWindowsTray
                 DrawSearch(g, 364, 38);
                 g.Restore(state);
             }
-            string summary = filter.TextLength > 0 ?
-                String.Format(T("{0} of {1} windows", "匹配 {0} / {1} 个窗口"), rows.Count, data.Windows.Count) :
-                String.Format(T(data.Windows.Count == 1 ? "{0} window   ·   {1} hidden" : "{0} windows   ·   {1} hidden",
-                    "{0} 个窗口   ·   已隐藏 {1}"), data.Windows.Count, data.Windows.Count(r => r.Hidden));
-            art.Label(g, summary, art.Small, palette.Muted, 17, 98, 231, 30);
+            if (!data.Compact)
+            {
+                string summary;
+                if (filter.TextLength > 0)
+                    summary = String.Format(T("{0} of {1} matches", "匹配 {0} / {1}"), rows.Count, totalRows);
+                else if (data.HasSessions)
+                {
+                    int count = data.Windows.Sum(r => r.Sessions.Count);
+                    summary = String.Format(T(count == 1 ? "{0} session" : "{0} sessions", "{0} 个会话"), count);
+                    if (data.Windows.Count > 1) summary += String.Format(T("  ·  {0} windows", "  ·  {0} 个窗口"), data.Windows.Count);
+                    summary += String.Format(T("  ·  {0} hidden", "  ·  已隐藏 {0}"), data.Windows.Count(r => r.Hidden));
+                }
+                else summary = String.Format(T("{0} windows   ·   {1} hidden", "{0} 个窗口   ·   已隐藏 {1}"),
+                    data.Windows.Count, data.Windows.Count(r => r.Hidden));
+                art.Label(g, summary, art.Small, palette.Muted, 17, 98, 231, 30);
+            }
             if (rows.Count == 0)
             {
                 string empty = data.Windows.Count == 0 ? T("No Antigravity windows", "暂无 Antigravity 窗口") :
-                    T("No windows match your search", "没有匹配的窗口");
+                    T("No matching results", "没有匹配的结果");
                 art.Label(g, empty, art.Body, palette.Muted, 8, ListTop, PanelWidth - 16, slots * RowHeight, StringAlignment.Center);
             }
             if (rows.Count > slots)
@@ -82,13 +107,39 @@ namespace AgyWindowsTray
         {
             if (row == null) return;
             Color tone = palette.Tone(row.State);
-            PanelArt.Icon(g, row.State.ToString(), row.State == Activity.Idle ? palette.Dim : tone, 18, h / 2, 17);
+
             string state = row.Finished ? T("Ended", "已结束") :
-                row.State == Activity.Unknown ? row.Placement :
+                row.State == Activity.Unknown ? (row.IsSession ? row.Status : row.Placement) :
                 row.State == Activity.Running ? T("Running", "运行中") :
                 row.State == Activity.Unread ? T("Unread", "未读") :
                 row.State == Activity.Error ? T("Error", "异常") : row.Status;
             string time = row.Duration;
+            if (data.Compact)
+            {
+                PanelArt.Fill(g, palette.Hover, 13, h / 2 - 18, 36, 36, 12);
+                PanelArt.Icon(g, row.State.ToString(), tone, 31, h / 2, 20);
+                art.Label(g, row.Title, art.Title, palette.Ink, 62, 12, w - 98, 27);
+                string detail = row.Placement;
+                if (row.State != Activity.Unknown) detail += "  ·  " + state;
+                if (time.Length > 0) detail += "  ·  " + time;
+                art.Label(g, detail, art.Small, tone, 62, 39, w - 98, 24);
+                PanelArt.Icon(g, "forward", palette.Muted, w - 19, h / 2, 15);
+                return;
+            }
+            PanelArt.Icon(g, row.State.ToString(), row.State == Activity.Idle ? palette.Dim : tone, 18, h / 2, 17);
+            if (row.IsSession)
+            {
+                float status = g.MeasureString(state, art.Small).Width + 3;
+                art.Label(g, row.Title, art.Title, palette.Ink, 36, 4, w - 65, 25);
+                art.Label(g, state, art.Small, tone, 36, 28, status, 22);
+                string detail = time;
+                if (data.Windows.Count > 1) detail += T("  ·  Window ", "  ·  窗口 ") + row.WindowNumber;
+                if (row.Current) detail += T("  ·  Current", "  ·  当前会话");
+                if (!row.CanNavigate) detail += T("  ·  Wake only", "  ·  仅唤醒窗口");
+                art.Label(g, detail, art.Small, palette.Muted, 36 + status, 28, w - status - 42, 22);
+                if (row.CanNavigate) PanelArt.Icon(g, "forward", palette.Dim, w - 14, h / 2, 14);
+                return;
+            }
             float right = w - 5;
             if (hasDuration)
             {
@@ -101,12 +152,11 @@ namespace AgyWindowsTray
             art.Label(g, row.Title, art.Title, palette.Ink, 36, -1, right - statusWidth - 44, h);
         }
 
-        private void DrawLight(Graphics g, float w, float h)
+        private void DrawQuit(Graphics g, float w, float h)
         {
-            Color tone = light.Enabled ? data.Light ? palette.Primary : palette.Muted : palette.Dim;
-            PanelArt.Icon(g, "light", tone, 15, h / 2, 17);
-            art.Label(g, light.AccessibleName, art.Small, tone, 29, -1, w - 40, h);
-            if (data.Light) PanelArt.Fill(g, tone, w - 13, h / 2 - 2.5f, 5, 5, 3);
+            Color color = palette.Tone(Activity.Error);
+            PanelArt.Icon(g, "power", color, 17, h / 2, 17);
+            art.Label(g, quit.AccessibleName, art.Body, color, 33, -1, w - 34, h);
         }
 
         private void DrawRestore(Graphics g, float w, float h)
@@ -119,7 +169,7 @@ namespace AgyWindowsTray
         private void DrawQuota(Graphics g, int y)
         {
             using (var line = new Pen(palette.Border)) g.DrawLine(line, 18, y, PanelWidth - 18, y);
-            art.Label(g, T("Quota left · cached", "最低剩余 · 缓存"), art.Small, palette.Muted, 17, y, 162, 45);
+            art.Label(g, T("Lowest quota left · cached", "额度最低剩余 · 缓存"), art.Small, palette.Muted, 17, y, 162, 45);
             if (data.FiveHour.HasValue) DrawMeter(g, "5h", data.Weekly.HasValue ? 187 : 293, y + 23, data.FiveHour.Value);
             if (data.Weekly.HasValue) DrawMeter(g, "7d", 293, y + 23, data.Weekly.Value);
         }
@@ -127,7 +177,7 @@ namespace AgyWindowsTray
         private void DrawMeter(Graphics g, string period, int x, int y, int percent)
         {
             Color color = percent <= 10 ? palette.Red : percent <= 25 ? palette.Amber : palette.Primary;
-            using (var track = new Pen(palette.Border, 2.6f)) g.DrawEllipse(track, x, y - 8, 16, 16);
+            using (var track = new Pen(PanelTheme.Mix(palette.Background, palette.Ink, .24), 2.6f)) g.DrawEllipse(track, x, y - 8, 16, 16);
             if (percent > 0)
                 using (var arc = new Pen(color, 2.6f)) g.DrawArc(arc, x, y - 8, 16, 16, -90, 3.6f * percent);
             art.Label(g, period, art.Small, palette.Muted, x + 21, y - 13, 24, 24);

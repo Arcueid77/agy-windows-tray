@@ -16,6 +16,25 @@ namespace AgyWindowsTray
     // Only a small state summary crosses the private child pipes. Never accept an
     // HWND, executable, command, message body, or path from a page.
     [DataContract]
+    internal sealed class SessionReport
+    {
+        [DataMember] internal int op { get; set; }
+        [DataMember] internal string title { get; set; }
+        [DataMember] internal string state { get; set; }
+        [DataMember] internal int seconds { get; set; }
+        [DataMember] internal bool current { get; set; }
+
+        internal bool Valid
+        {
+            get
+            {
+                return op > 0 && title != null && title.Length <= 72 && seconds >= 0 && seconds <= 31536000 &&
+                    (state == "finished" || state == "recent" || Report.ParseStatus(state) != Activity.Unknown);
+            }
+        }
+    }
+
+    [DataContract]
     internal sealed class Report
     {
         [DataMember] internal string kind { get; set; }
@@ -32,19 +51,20 @@ namespace AgyWindowsTray
         [DataMember] internal long quotaAt { get; set; }
         [DataMember] internal string theme { get; set; }
 
-        internal Activity Status
+        [DataMember] internal SessionReport[] sessions { get; set; }
+        [DataMember] internal bool canNavigate { get; set; }
+
+        internal Activity Status { get { return ParseStatus(state); } }
+        internal static Activity ParseStatus(string value)
         {
-            get
+            switch (value)
             {
-                switch (state)
-                {
-                    case "running": return Activity.Running;
-                    case "waiting": return Activity.Waiting;
-                    case "error": return Activity.Error;
-                    case "unread": return Activity.Unread;
-                    case "idle": return Activity.Idle;
-                    default: return Activity.Unknown;
-                }
+                case "running": return Activity.Running;
+                case "waiting": return Activity.Waiting;
+                case "error": return Activity.Error;
+                case "unread": return Activity.Unread;
+                case "idle": return Activity.Idle;
+                default: return Activity.Unknown;
             }
         }
     }

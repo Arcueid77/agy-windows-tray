@@ -6,8 +6,8 @@
   "releasesUrl": "https://github.com/Arcueid77/agy-windows-tray/releases",
   "category": "extension",
   "summary": {
-    "zh-CN": "Windows x64 托盘助手。左键单击唤醒 Antigravity，右键打开面板，可搜索和切换窗口、查看任务状态和缓存额度，点齿轮调整托盘设置。",
-    "en": "Windows x64 tray helper. Left-click to restore Antigravity. Right-click to search or switch windows, check tasks and cached quota, and open tray settings."
+    "zh-CN": "Windows x64 托盘助手。右键查看近期会话、任务状态和缓存额度，管理隐藏窗口。左键可选唤醒窗口或打开面板。",
+    "en": "Windows x64 tray helper. Right-click to browse recent sessions, check task status and cached quota, or manage windows. Left-click to wake Antigravity or open the panel."
   },
   "riskNote": {
     "zh-CN": "社区独立维护。可通过 Sidecar 随客户端启动，按设置使用 Win32 键鼠钩子、快捷键及本机 CDP（127.0.0.1）处理窗口和状态。仅写本插件的恢复记录和偏好设置，不访问外部网络。轻量模式停用键鼠钩子与 CDP。",

@@ -62,12 +62,12 @@ export function observePage() {
   const focused = document.hasFocus();
   const title = document.title.slice(0, 511);
   let unread = Number(/^\((\d{1,6})\)/.exec(title)?.[1] || 0);
-  let state = 'unknown', busy = false;
+  const active = /^\/c\/([\w~+-]+)/.exec(location.pathname)?.[1] || '';
+  let state = 'unknown', busy = false, running;
   try {
     const adapter = globalThis.__agyNativeAdapter;
     if (adapter?.active) {
-      const active = /^\/c\/([\w~-]+)/.exec(location.pathname)?.[1] || '';
-      const running = adapter.runningConversations?.();
+      running = adapter.runningConversations?.();
       if (Array.isArray(running)) {
         const current = running.find(r => r.isCurrent || r.id === active);
         const relevant = current || (!active && (running.find(r => r.status === 'waiting') || running[0]));
@@ -162,15 +162,100 @@ export function observePage() {
     document.addEventListener('click', click, true);
     globalThis[key] = guard;
   }
-  const changed = globalThis[key].route !== location.pathname;
-  globalThis[key].route = location.pathname;
-  return { title, focused, unread, state, busy, changed, ...quota, ...(theme ? {theme} : {}) };
+  // Keep the real keys in this renderer. A row handle belongs to one page and
+  // survives reordering, but never a removed row, a stale sample or a reload.
+  const guard = globalThis[key];
+  const changed = guard.route !== location.pathname;
+  guard.route = location.pathname;
+  const sessions = [];
+  let canNavigate = false;
+  const now = Date.now();
+  const previous = guard.owner === globalThis.__agyNativeAdapter ? guard.observed : null;
+  guard.owner = globalThis.__agyNativeAdapter;
+  const observed = guard.observed = new Map();
+  guard.openSession = null;
+  try {
+    const adapter = globalThis.__agyNativeAdapter;
+    const directory = adapter?.active && adapter.conversationDirectory?.()?.byId;
+    if (directory && typeof directory === 'object' && !Array.isArray(directory)) {
+      const items = Object.values(directory).filter(item => item && !item.archived &&
+        typeof item.id === 'string' && item.id && directory[item.id] === item);
+      const byRecency = (a,b) => (b.updatedAtMs || 0) - (a.updatedAtMs || 0);
+      const hasActivity = Array.isArray(running);
+      const live = new Map((hasActivity ? running : [])
+        .filter(r => r && ['waiting','running','stopping'].includes(r.status)).map(r => [r.id,r.status]));
+      let unseen = new Set();
+      try {
+        const list = adapter.unreadConversations?.(active, focused);
+        if (Array.isArray(list)) {
+          unseen = new Set(list.filter(Boolean).map(r => r.id));
+          unread = Math.max(unread, Math.min(999999, unseen.size));
+        }
+      } catch { /* Keep the window count. */ }
+      const rank = { error: 5, waiting: 4, unread: 3, running: 2, finished: 1, idle: 0, recent: 0 };
+      const candidates = [];
+      // Limit per-conversation execution probes even with a large history.
+      for (const item of items.sort(byRecency)) {
+        const id = item.id;
+        const old = previous?.get(id);
+        const status = live.get(id);
+        if (candidates.length >= 12 && !status && !unseen.has(id) && id !== active && !old) continue;
+        let state = status === 'waiting' ? 'waiting' : unseen.has(id) ? 'unread' :
+          status ? 'running' : hasActivity ? 'idle' : 'recent';
+        if (!status && candidates.length < 24) {
+          try {
+            const exec = adapter.executionState?.(id)?.live;
+            if (exec?.lastCase === 'errorMessage' || exec?.genError) state = 'error';
+          } catch { /* Execution state is optional. */ }
+        }
+        const fresh = old && now >= old.at && now - old.at < 9000;
+        if (fresh && state === 'idle' && (old.running ||
+            (old.state === 'finished' && now - old.since < 300_000))) state = 'finished';
+        const since = fresh && state === old.state ? old.since : now;
+        candidates.push({ item, state, since, running: Boolean(status), op: fresh ? old.op : 0 });
+      }
+      // Keep important tasks even if older, then preserve recent ordering on
+      // the wire. Only the panel changes the presentation order.
+      const top = candidates.sort((a,b) => rank[b.state] - rank[a.state]).slice(0,12);
+      guard.nextOp ??= 1 + Math.floor(Math.random() * 1_000_000_000);
+      for (const row of top.sort((a,b) => byRecency(a.item,b.item))) {
+        const { item, state, since } = row;
+        const op = row.op || ++guard.nextOp;
+        const title = typeof item.title === 'string' ? item.title.trim() : '';
+        const label = !title || title === item.id ? '' :
+          title.replace(/[\s\x00-\x1f\x7f]+/g,' ').slice(0,72).replace(/[\uD800-\uDBFF]$/,'');
+        observed.set(item.id, { op, state, since, at: now, running: row.running });
+        sessions.push({ op, title: label, state, current: item.id === active,
+          seconds: Math.min(31_536_000, Math.floor((now - since) / 1000)) });
+      }
+      canNavigate = sessions.length > 0 && typeof adapter.router?.()?.navigate === 'function';
+      if (canNavigate) guard.openSession = op => {
+        try {
+          if (globalThis[key] !== guard || guard.observed !== observed || guard.route !== location.pathname ||
+              adapter !== globalThis.__agyNativeAdapter ||
+              !adapter.active || Date.now() < now || Date.now() - now >= 9000) return;
+          for (const [id, row] of observed) {
+            if (row.op !== op) continue;
+            const item = adapter.conversationDirectory()?.byId?.[id];
+            if (item?.id !== id || item.archived) return;
+            const route = { to:'/c/$cascadeId', params:{cascadeId:id} };
+            if (item.projectId) route.search = { project:item.projectId };
+            Promise.resolve(adapter.router()?.navigate?.(route)).catch(() => {});
+            return;
+          }
+        } catch { /* The native window was already woken. Never navigate by URL. */ }
+      };
+    }
+  } catch { /* Missing directory or router: keep window actions usable. */ }
+  return { title, focused, unread, state, busy, changed, ...quota, ...(theme ? {theme} : {}),
+    ...(sessions.length ? {sessions,canNavigate} : {}) };
 }
 
 const observe = '(' + observePage.toString() + ')()';
 
 export function attach(target, id, report, closed, Socket = WebSocket) {
   const socket = new Socket(target.webSocketDebuggerUrl);
+  let operations = new Set(), sampledAt = 0;
   let serial = 0, sample = 0, stale = 0, finished = false, context = null;
   const send = (method, params) => {
     if (socket.readyState !== Socket.OPEN) return 0;
@@ -212,6 +297,7 @@ export function attach(target, id, report, closed, Socket = WebSocket) {
     if (message.method === 'Runtime.executionContextsCleared' ||
         (message.method === 'Runtime.executionContextDestroyed' && params?.executionContextId === context)) {
       context = null;
+      operations.clear();
       sample = 0;
       report({ kind: 'gone', id });
     }
@@ -223,6 +309,7 @@ export function attach(target, id, report, closed, Socket = WebSocket) {
     }
     if (sample && message.id === sample) {
       sample = stale = 0;
+      operations.clear();
       const value = message.result?.result?.value;
       if (!value || typeof value.title !== 'string') { report({ kind: 'gone', id }); return; }
       const quota = {};
@@ -234,17 +321,43 @@ export function attach(target, id, report, closed, Socket = WebSocket) {
           quota.quotaAt = value.quotaAt;
         }
       }
-      report({ kind: 'status', id, title: value.title.slice(0,511), focused: value.focused === true,
+      const status = { kind: 'status', id, title: value.title.slice(0,511), focused: value.focused === true,
         ...(typeof value.theme === 'string' && /^[0-9a-f]{36}$/i.test(value.theme) ? {theme:value.theme} : {}),
         ...quota,
         state: ['idle','running','waiting','unread','error'].includes(value.state) ? value.state : 'unknown',
-        changed: value.changed === true, busy: value.busy === true, unread: Number.isInteger(value.unread) ? Math.min(999999, Math.max(0,value.unread)) : 0 });
+        changed: value.changed === true, busy: value.busy === true, unread: Number.isInteger(value.unread) ? Math.min(999999, Math.max(0,value.unread)) : 0 };
+      if (Array.isArray(value.sessions)) {
+        const sessions = [], seen = new Set();
+        for (const row of value.sessions.slice(0,12)) {
+          if (!Number.isInteger(row?.op) || row.op < 1 || row.op > 2147483647 || seen.has(row.op) ||
+              typeof row.title !== 'string' || row.title.length > 72 ||
+              !['idle','running','waiting','error','unread','finished','recent'].includes(row.state) ||
+              !Number.isInteger(row.seconds) || row.seconds < 0 || row.seconds > 31_536_000) continue;
+          const item = { op:row.op, title:row.title.replace(/[\s\x00-\x1f\x7f]+/g,' ').trim(),
+            state:row.state, seconds:row.seconds, current:row.current === true };
+          if (JSON.stringify({...status, sessions:[...sessions,item],canNavigate:false}).length > 4096) break;
+          seen.add(item.op);
+          sessions.push(item);
+        }
+        if (sessions.length) {
+          status.sessions = sessions;
+          status.canNavigate = value.canNavigate === true && context != null;
+          sampledAt = Date.now();
+          if (status.canNavigate) operations = seen;
+        }
+      }
+      report(status);
     }
   });
   socket.addEventListener('error', finish);
   socket.addEventListener('close', finish);
   return {
     id, finish, endpoint: target.webSocketDebuggerUrl,
+    select(op) {
+      if (finished || context == null || !operations.has(op) || Date.now() < sampledAt || Date.now() - sampledAt >= 9000) return;
+      send('Runtime.evaluate', {contextId:context, silent:true, returnByValue:true,
+        expression:'globalThis.__agyWindowsTrayV2?.openSession?.(' + op + ')'});
+    },
     arm(enabled) { evaluate('globalThis.__agyWindowsTrayV2?.arm(' + Boolean(enabled && context != null) + ')'); },
     ack(seq, ok) {
       if (Number.isSafeInteger(seq)) evaluate('globalThis.__agyWindowsTrayV2?.ack(' + seq + ',' + Boolean(ok) + ')');
@@ -311,6 +424,7 @@ export function start(exePath, args = [], portFile = resolvePortFile()) {
       return;
     }
     const client = [...clients.values()].find(c => c.id === Number(dest));
+    if (action === 'select' && /^[1-9]\d{0,9}$/.test(seq)) client?.select(Number(seq));
     if (action === 'arm') client?.arm(seq === '1');
     if (action === 'ack') client?.ack(Number(seq), done === '1');
   });

@@ -9,11 +9,14 @@ namespace AgyWindowsTray
 {
     internal sealed partial class TrayPanel : Form
     {
-        private const int PanelWidth = 396, ListTop = 132, RowHeight = 44, FooterHeight = 62, QuotaHeight = 46;
+        private const int PanelWidth = 396, FooterHeight = 62, QuotaHeight = 46;
+        private int ListTop { get { return data.Compact ? 54 : 132; } }
+        private int RowHeight { get { return data.Compact ? 80 : data.HasSessions ? 58 : 44; } }
         private readonly PanelArt art = new PanelArt();
         private readonly ToolTip tips = new ToolTip { ShowAlways = true, InitialDelay = 450, ReshowDelay = 100 };
         private readonly Action<PanelCommand, WindowIdentity> execute;
-        private readonly PanelButton settings, sort, quiet, light, restore, hide, startSearch, clearSearch;
+        private readonly Action<PanelRow> selectSession;
+        private readonly PanelButton settings, sort, quiet, more, quit, restore, hide, startSearch, clearSearch;
         private readonly TextBox filter = new TextBox { BorderStyle = BorderStyle.None, MaxLength = 120, Visible = false };
         private PanelTheme palette = new PanelTheme(PanelTheme.Fallback());
         private bool searching;
@@ -22,7 +25,7 @@ namespace AgyWindowsTray
         private PanelData data = new PanelData();
         private List<PanelRow> rows = new List<PanelRow>();
         private bool tasks = true, showQuota, dragging, hasDuration;
-        private int firstRow, slots, footer, wheel, searchTop;
+        private int firstRow, slots, footer, wheel, searchTop, totalRows;
         private float factor = 1;
         private Rectangle area;
         private Point anchor;
@@ -34,9 +37,10 @@ namespace AgyWindowsTray
         private int Px(float value) { return (int)Math.Round(value * factor); }
         private bool BusyWithRow { get { return dragging || entries.Any(b => b.Capture) || hideButtons.Any(b => b.Capture); } }
 
-        internal TrayPanel(Action<PanelCommand, WindowIdentity> execute)
+        internal TrayPanel(Action<PanelCommand, WindowIdentity> execute, Action<PanelRow> selectSession)
         {
             this.execute = execute;
+            this.selectSession = selectSession;
             Text = Program.Caption + " Panel";
             AutoScaleMode = AutoScaleMode.None;
             StartPosition = FormStartPosition.Manual;
@@ -54,12 +58,15 @@ namespace AgyWindowsTray
                 (g,w,h) => PanelArt.Icon(g, "settings", palette.Ink, w / 2, h / 2, 21));
             quiet = Command(T("Do not disturb", "免打扰"), 3, PanelCommand.Quiet,
                 (g,w,h) => PanelArt.Icon(g, data.Quiet ? "quiet" : "bell", data.Quiet ? palette.Primary : palette.Ink, w / 2, h / 2, 18));
-            light = Command(T("Lightweight", "轻量模式"), 31, PanelCommand.Light, DrawLight);
+            more = MakeButton(T("More actions", "更多操作"), 30, ToggleMenu,
+                (g,w,h) => PanelArt.Icon(g, "more", palette.Ink, w / 2, h / 2, 20));
+            tips.SetToolTip(more, more.AccessibleName);
+            quit = Command(T("Quit Antigravity", "退出 Antigravity"), 31, PanelCommand.Quit, DrawQuit);
             restore = Command(T("Restore all", "恢复全部"), 32, PanelCommand.RestoreAll, DrawRestore);
             hide = Command(T("Hide all", "隐藏全部"), 33, PanelCommand.HideAll, (g,w,h) =>
                 art.Label(g, hide.AccessibleName, art.Body, hide.Enabled ? palette.Ink : palette.Dim, 0,-1,w,h,StringAlignment.Center));
+            hide.Tonal = true;
             tips.SetToolTip(settings, settings.AccessibleName);
-            tips.SetToolTip(sort, T("Switch between task and hidden-window priority", "切换任务优先或隐藏优先"));
             clearSearch = MakeButton(T("Clear search", "清除搜索"), 35, EndSearch,
                 (g,w,h) => PanelArt.Icon(g, "clear", palette.Muted, w / 2, h / 2, 17));
             filter.AccessibleName = startSearch.AccessibleName;
@@ -69,6 +76,7 @@ namespace AgyWindowsTray
                 firstRow = wheel = 0;
                 UpdateData(data);
             };
+            filter.GotFocus += delegate { CloseMenu(); };
             Controls.Add(filter);
         }
 
@@ -87,7 +95,10 @@ namespace AgyWindowsTray
         {
             var button = new PanelButton { AccessibleName = name, TabIndex = index, Render = draw,
                 Factor = factor, Palette = palette, BackColor = palette.Background };
-            button.Click += delegate { click(); };
+            button.Click += delegate {
+                if (menuOpen && button != more && host != menu) { CloseMenu(); return; }
+                click();
+            };
             (host ?? this).Controls.Add(button);
             return button;
         }
@@ -101,22 +112,28 @@ namespace AgyWindowsTray
         {
             int index = entries.Count;
             PanelButton entry = null;
-            entry = MakeButton("", 4 + index * 2, () => RowAction(entry, PanelCommand.Select),
+            entry = MakeButton("", 4 + index * 2, () => SelectRow(entry.Row),
                 (g,w,h) => DrawEntry(g,w,h,entry.Row));
             PanelButton eye = null;
             eye = MakeButton("", 5 + index * 2,
-                () => RowAction(eye, eye.Row != null && eye.Row.Hidden ? PanelCommand.Select : PanelCommand.Hide),
+                () => { if (eye.Row != null) execute(eye.Row.Hidden ? PanelCommand.Select : PanelCommand.Hide, eye.Row.Window); },
                 (g,w,h) => {
-                    if (eye.Row != null) PanelArt.Icon(g, eye.Row.Hidden ? "hidden" : "eye",
+                    if (eye.Row == null) return;
+                    if (eye.Hot || eye.Focused)
+                        art.Label(g, eye.Row.Hidden ? T("Show", "恢复") : T("Hide", "隐藏"), art.Small,
+                            palette.Primary, 0, -1, w, h, StringAlignment.Center);
+                    else PanelArt.Icon(g, eye.Row.Hidden ? "hidden" : "eye",
                         eye.Row.Hidden ? palette.Dim : palette.Ink, w / 2, h / 2, 17);
                 });
             entries.Add(entry);
             hideButtons.Add(eye);
         }
 
-        private void RowAction(PanelButton button, PanelCommand command)
+        private void SelectRow(PanelRow row)
         {
-            if (button.Row != null) execute(command, button.Row.Window);
+            if (row == null) return;
+            if (row.IsSession) selectSession(row);
+            else execute(PanelCommand.Select, row.Window);
         }
 
         internal void Open(Point point, PanelData snapshot)
@@ -131,7 +148,9 @@ namespace AgyWindowsTray
             Show();
             Windows.SetForegroundWindow(Handle);
             Activate();
-            startSearch.Focus();
+            if (!data.Compact) startSearch.Focus();
+            else if (rows.Count > 0) entries[0].Focus();
+            else settings.Focus();
         }
 
         internal void ArrangeFor(Point point, Rectangle work, float scale, PanelData snapshot)
@@ -140,12 +159,13 @@ namespace AgyWindowsTray
             area = work;
             firstRow = wheel = 0;
             factor = Math.Min(scale, Math.Min(work.Width / (PanelWidth + 16f),
-                work.Height / (ListTop + RowHeight + FooterHeight + 24f)));
+                work.Height / (132 + 58 + FooterHeight + 24f)));
             UpdateData(snapshot);
         }
 
         private void BeginSearch()
         {
+            if (data.Compact) return;
             searchTop = Top;
             searching = true;
             firstRow = 0;
@@ -195,13 +215,20 @@ namespace AgyWindowsTray
         internal void UpdateData(PanelData snapshot)
         {
             // Freeze hit targets for the whole mouse gesture, even as reports re-sort the list.
-            if (BusyWithRow) return;
+            if (BusyWithRow || menuOpen || restore.Capture || hide.Capture || quit.Capture) return;
             var focused = ActiveControl as PanelButton;
             var selected = focused == null ? null : focused.Row;
             data = snapshot;
             rows = data.Rows(tasks);
+            if (data.Compact && searching)
+            {
+                searching = false;
+                filter.Clear();
+                firstRow = wheel = 0;
+            }
             ApplyTheme(data.Theme);
             if (inSettings) { RefreshSettings(); return; }
+            totalRows = rows.Count;
             string query = filter.Text.Trim();
             if (query.Length > 0)
                 rows = rows.Where(r => r.Title.IndexOf(query, StringComparison.OrdinalIgnoreCase) >= 0).ToList();
@@ -209,21 +236,29 @@ namespace AgyWindowsTray
             int available = (int)(area.Height / factor) - ListTop - FooterHeight - 24;
             showQuota = (data.FiveHour.HasValue || data.Weekly.HasValue) && available >= RowHeight + QuotaHeight;
             if (showQuota) available -= QuotaHeight;
-            int wanted = data.Windows.Count == 0 ? 2 : Math.Max(1, rows.Count);
+            int wanted = Math.Max(1, rows.Count);
             slots = Math.Min(Math.Min(9, Math.Max(1, available / RowHeight)), wanted);
             firstRow = Math.Min(firstRow, Math.Max(0, rows.Count - slots));
-            int focusIndex = selected == null ? -1 : rows.FindIndex(r => r.Window.Matches(selected.Window));
+            int focusIndex = selected == null ? -1 : rows.FindIndex(r => r.SameTarget(selected));
             if (focusIndex >= 0) BringIntoView(focusIndex);
             footer = ListTop + slots * RowHeight + 8 + (showQuota ? QuotaHeight : 0);
             SuspendLayout();
             SetPanelBounds(footer + FooterHeight);
-            Place(settings, 348, 10, 34, 34);
-            Place(quiet, 311, 10, 34, 34);
+            Place(more, 348, 10, 34, 34);
+            Place(settings, 311, 10, 34, 34);
+            Place(quiet, 274, 10, 34, 34);
             Place(startSearch, 16, 54, 364, 38);
             Place(clearSearch, 345, 57, 30, 32);
             Place(sort, 253, 99, 129, 30);
-            sort.AccessibleName = tasks ? T("Task priority", "任务优先") : T("Hidden first", "隐藏优先");
-            startSearch.Visible = !searching;
+            sort.AccessibleName = tasks ? T("Task priority", "任务优先") :
+                data.HasSessions ? T("Recent first", "最近优先") : T("Hidden first", "隐藏优先");
+            string orderTip = data.HasSessions ? T("Sort by priority or recency", "切换任务优先或最近优先") :
+                T("Sort by task or hidden window", "切换任务优先或隐藏优先");
+            if (tips.GetToolTip(sort) != orderTip) tips.SetToolTip(sort, orderTip);
+            filter.AccessibleName = startSearch.AccessibleName = data.HasSessions ?
+                T("Search sessions", "搜索会话") : T("Search windows", "搜索窗口");
+            sort.Visible = !data.Compact;
+            startSearch.Visible = !data.Compact && !searching;
             filter.Visible = clearSearch.Visible = searching;
             filter.BackColor = clearSearch.BackColor = palette.Subtle;
             filter.ForeColor = palette.Ink;
@@ -234,22 +269,23 @@ namespace AgyWindowsTray
                 filter.Font = searchFont;
                 if (oldFont != null) oldFont.Dispose();
             }
-            filter.Bounds = new Rectangle(Px(50), Px(73) - filter.PreferredHeight / 2, Px(287), filter.PreferredHeight);
+            // Center the EDIT text itself, excluding the native top/bottom padding.
+            int textHeight = filter.Font.Height;
+            filter.Bounds = new Rectangle(Px(50), Px(71.5f) - (textHeight + 1) / 2, Px(287), filter.PreferredHeight);
             quiet.Selected = data.Quiet;
             quiet.AccessibleDescription = data.Quiet ? T("On", "开启") : T("Off", "关闭");
             string quietTip = data.Quiet ? T("Resume task notifications", "关闭免打扰") : T("Do not disturb", "开启免打扰");
             if (tips.GetToolTip(quiet) != quietTip) tips.SetToolTip(quiet, quietTip);
-            light.AccessibleDescription = data.Light ? T("On", "开启") : T("Off", "关闭");
-            light.Selected = data.Light;
-            light.Enabled = !data.ForceLight;
-            string tip = data.ForceLight ? T("Locked by --lightweight", "命令行已强制启用轻量模式") :
-                T("Disable input hooks, CDP and task-only hiding", "切换轻量模式，停用键鼠钩子、页面连接和仅任务时自动隐藏");
-            if (tips.GetToolTip(light) != tip) tips.SetToolTip(light, tip);
-            Place(light, 12, footer + 14, 124, 34);
-            Place(restore, 277, footer + 14, 102, 34);
-            Place(hide, 184, footer + 14, 86, 34);
-            restore.Enabled = data.Windows.Count > 0;
-            hide.Enabled = data.Windows.Any(r => !r.Hidden);
+            Place(quit, 10, footer + 13, 166, 36);
+            Place(restore, 265, footer + 13, 114, 36);
+            Place(hide, 265, footer + 13, 114, 36);
+            bool hidden = data.Windows.Any(r => r.Hidden);
+            bool one = data.Windows.Count == 1;
+            restore.AccessibleName = one ? T("Restore window", "恢复窗口") : T("Restore all", "恢复全部");
+            hide.AccessibleName = one ? T("Hide window", "隐藏窗口") : T("Hide all", "隐藏全部");
+            restore.Enabled = restore.Visible = hidden;
+            hide.Visible = !hidden;
+            hide.Enabled = !hidden && data.Windows.Count > 0;
             while (entries.Count < slots) AddSlot();
             LayoutRows();
             ResumeLayout(false);
@@ -276,15 +312,19 @@ namespace AgyWindowsTray
                 bool valid = i < slots && firstRow + i < rows.Count;
                 var row = valid ? rows[firstRow + i] : null;
                 entry.Row = single.Row = row;
-                entry.Visible = single.Visible = valid;
+                entry.Visible = valid;
+                single.Visible = valid && data.Windows.Count > 1;
+                entry.Tonal = data.Compact;
                 entry.Selected = searching && i == 0 && filter.TextLength > 0 && ActiveControl == filter;
                 if (!valid) { entry.AccessibleName = single.AccessibleName = ""; tips.SetToolTip(entry, ""); continue; }
                 int y = ListTop + i * RowHeight;
-                Place(entry, 9, y + 1, 336, RowHeight - 2);
-                Place(single, 347, y + 4, 36, 36);
+                if (data.Compact) Place(entry, 16, y + 1, 364, RowHeight - 2);
+                else Place(entry, 9, y + 1, data.Windows.Count > 1 ? 329 : 374, RowHeight - 2);
+                Place(single, 339, y + (RowHeight - 36) / 2, 44, 36);
                 entry.AccessibleName = row.Title + ", " + row.Status + ", " + row.Placement + " " + row.Duration;
                 single.AccessibleName = (row.Hidden ? T("Restore ", "恢复 ") : T("Hide ", "隐藏 ")) + row.Title;
-                string tip = row.Title + "\n" + row.Placement + "   ·   " + row.Status + (row.Duration.Length > 0 ?
+                entry.AccessibleDescription = row.Hint;
+                string tip = row.Title + "\n" + row.Hint + "\n" + row.Placement + "   ·   " + row.Status + (row.Duration.Length > 0 ?
                     "\n" + T("Time since this state was first observed", "计时从首次观察到当前状态时开始") : "");
                 if (tips.GetToolTip(entry) != tip) tips.SetToolTip(entry, tip);
                 string action = row.Hidden ? T("Restore this window", "恢复这个窗口") : T("Hide this window", "隐藏这个窗口");
@@ -307,6 +347,7 @@ namespace AgyWindowsTray
 
         protected override void OnMouseWheel(MouseEventArgs e)
         {
+            if (menuOpen) return;
             if (inSettings) { ScrollSettings(e.Delta); return; }
             if (BusyWithRow) return;
             wheel += e.Delta;
@@ -325,6 +366,7 @@ namespace AgyWindowsTray
 
         protected override void OnMouseDown(MouseEventArgs e)
         {
+            if (menuOpen) { CloseMenu(); return; }
             if (!inSettings && e.Button == MouseButtons.Left && rows.Count > slots && e.X >= Px(PanelWidth - 9) &&
                 e.Y >= Px(ListTop) && e.Y < Px(ListTop + slots * RowHeight))
             {
@@ -348,6 +390,7 @@ namespace AgyWindowsTray
 
         protected override bool ProcessCmdKey(ref Message msg, Keys keyData)
         {
+            if (menuOpen) return MenuKey(keyData) || base.ProcessCmdKey(ref msg, keyData);
             if (inSettings) return SettingsKey(keyData) || base.ProcessCmdKey(ref msg, keyData);
             if (keyData == Keys.Escape)
             {
@@ -358,7 +401,7 @@ namespace AgyWindowsTray
             if (keyData == (Keys.Control | Keys.K)) { BeginSearch(); return true; }
             if (keyData == Keys.Enter && ActiveControl == filter)
             {
-                if (rows.Count > firstRow) execute(PanelCommand.Select, rows[firstRow].Window);
+                if (rows.Count > firstRow) SelectRow(rows[firstRow]);
                 return true;
             }
             if (keyData == Keys.Enter && ActiveControl is PanelButton)
@@ -393,6 +436,7 @@ namespace AgyWindowsTray
             base.OnVisibleChanged(e);
             if (Visible || Disposing || IsDisposed) return;
             dragging = false;
+            CloseMenu();
             if (inSettings) ShowHomeControls();
             searching = false;
             filter.Clear();

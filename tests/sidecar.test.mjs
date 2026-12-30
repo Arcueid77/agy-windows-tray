@@ -62,7 +62,7 @@ test('two independent closes, per-page coalescing and stale/disconnected guards'
   assert.equal(b.click(),false);
 });
 
-test('reports only aggregate flags, respects waiting/error, degrades to title counts', () => {
+test('without a directory reports only aggregate flags, respects waiting/error, degrades to title counts', () => {
   const {ctx,read}=renderer();
   assert.equal(read().state,'unknown');
   ctx.document.title='(2) Antigravity';
@@ -82,6 +82,104 @@ test('reports only aggregate flags, respects waiting/error, degrades to title co
   assert.equal(read().state,'error');
   ctx.location = new URL('https://example.org');
   assert.equal(read(),null);
+});
+
+test('directory sessions are bounded, ranked, locally routed and never include raw metadata', () => {
+  const {ctx,read,advance} = renderer();
+  const byId = {}, calls = [];
+  for (let i=0;i<20;i++) {
+    const id = 'privateId' + i;
+    byId[id] = {id,title:'Session ' + i,projectId:'privateProject',updatedAtMs:i,accountId:'privateAccount'};
+  }
+  byId.abc = {id:'abc', title:'\tCurrent\n' + 'x'.repeat(90),updatedAtMs:900};
+  byId.privateId19.archived = true;
+  byId.privateId18.title = 'privateId18';
+  const adapter = ctx.__agyNativeAdapter = {
+    active:true, conversationDirectory:()=>({byId}),
+    runningConversations:()=>[{id:'privateId1',status:'waiting',sideQuestions:['privateBody']},
+      {id:'abc',status:'running'}],
+    unreadConversations:()=>[{id:'privateId2',status:'unread'}],
+    executionState:id=>id==='privateId17'?{live:{genError:'privateError'}}:null,
+    router:()=>({navigate:route=>calls.push(route)})
+  };
+  const snapshot=read();
+  assert.equal(snapshot.sessions.length,12);
+  assert.equal(snapshot.canNavigate,true);
+  assert.equal(snapshot.unread,1);
+  assert.equal(snapshot.sessions[0].current,true);
+  assert.equal(snapshot.sessions[0].title.length,72);
+  assert.equal(snapshot.sessions[1].title,'');
+  assert.equal(snapshot.sessions[2].state,'error');
+  assert.equal(snapshot.sessions.at(-1).state,'waiting');
+  assert.equal(snapshot.sessions.at(-2).state,'unread');
+  assert.doesNotMatch(JSON.stringify(snapshot),/private|Session 19/);
+  const op=snapshot.sessions.at(-1).op;
+  const open=op=>ctx.__agyWindowsTrayV2.openSession(op);
+  advance();
+  byId.privateId1.updatedAtMs=999;
+  const next=read();
+  assert.equal(next.sessions[0].op,op);
+  assert.equal(next.sessions[0].seconds,6);
+  open(op);
+  assert.deepEqual(JSON.parse(JSON.stringify(calls)),[{to:'/c/$cascadeId',params:{cascadeId:'privateId1'},
+    search:{project:'privateProject'}}]);
+  open('bad');
+  byId.privateId1.archived=true;
+  open(op);
+  byId.privateId1.archived=false;
+  advance(); advance();
+  open(op);
+  assert.equal(calls.length,1);
+  assert.notEqual(read().sessions[0].op,op);
+  delete adapter.router;
+  assert.equal(read().canNavigate,false);
+  assert.equal(ctx.__agyWindowsTrayV2.openSession,null);
+  delete adapter.conversationDirectory;
+  assert.equal(read().sessions,undefined);
+});
+
+test('finished is an observed transition, expires after five minutes and does not survive a gap', () => {
+  const {ctx,read,advance}=renderer();
+  let running = [];
+  ctx.__agyNativeAdapter={active:true, conversationDirectory:()=>({byId:{abc:{id:'abc',title:'Test'}}}),
+    runningConversations:()=>running,router:()=>{throw new Error('offline');}};
+  const state=()=>read().sessions[0].state;
+  assert.equal(state(),'idle');
+  running=[{id:'abc',status:'running'}];
+  assert.equal(state(),'running');
+  running=[];
+  assert.equal(state(),'finished');
+  for (let i=1;i<50;i++) { advance(); assert.equal(state(),'finished'); }
+  advance();
+  assert.equal(state(),'idle');
+  running=[{id:'abc',status:'running'}];
+  assert.equal(state(),'running');
+  advance(); advance();
+  running=[];
+  assert.equal(state(),'idle');
+});
+
+test('unsupported activity never implies completion and stale routes cannot open sessions', () => {
+  const {ctx,read}=renderer();
+  let calls=0;
+  const adapter=ctx.__agyNativeAdapter={
+    active:true,
+    runningConversations:()=>[{id:'abc',status:'running'}],
+    conversationDirectory:()=>({byId:{abc:{id:'abc',title:'Test'}}}),
+    router:()=>({navigate:()=>{calls++;}})
+  };
+  const row=read().sessions[0];
+  ctx.location=new URL('https://localhost:4000/c/other');
+  ctx.__agyWindowsTrayV2.openSession(row.op);
+  assert.equal(calls,0);
+  delete adapter.runningConversations;
+  assert.equal(read().sessions[0].state,'recent');
+  ctx.__agyNativeAdapter={...adapter};
+  assert.notEqual(read().sessions[0].op,row.op);
+  ctx.__agyWindowsTrayV2.openSession(row.op);
+  assert.equal(calls,0);
+  ctx.__agyNativeAdapter.active=false;
+  assert.equal(read().sessions,undefined);
 });
 
 test('reads only six bounded theme colors and ignores unsupported theme data', () => {
@@ -143,7 +241,7 @@ test('each CDP client keeps its own request identity and ignores other contexts'
     addEventListener(type,cb){this.listeners[type]=cb;}
     message(method,params){this.listeners.message({data:JSON.stringify({method,params})});}
   }
-  const clients = [1,2].map(id => attach(page,id,event=>events.push(event),()=>{},FakeSocket));
+  const clients = [1,2,3].map(id => attach(page,id,event=>events.push(event),()=>{},FakeSocket));
   try {
     for (const socket of sockets) {
       socket.listeners.open();
@@ -151,7 +249,7 @@ test('each CDP client keeps its own request identity and ignores other contexts'
       for (const executionContextId of [11,10])
         socket.message('Runtime.bindingCalled',{name:'__agyTrayHideV2',payload:'1',executionContextId});
     }
-    assert.deepEqual(events,[{kind:'close',id:1,seq:1},{kind:'close',id:2,seq:1}]);
+    assert.deepEqual(events,[{kind:'close',id:1,seq:1},{kind:'close',id:2,seq:1},{kind:'close',id:3,seq:1}]);
     const sample = sockets[0].sent.find(msg => msg.method === 'Runtime.evaluate');
     const quotaAt = Date.now();
     sockets[0].listeners.message({data:JSON.stringify({id:sample.id,result:{result:{value:{
@@ -159,6 +257,31 @@ test('each CDP client keeps its own request identity and ignores other contexts'
     }}}})});
     assert.deepEqual(events.at(-1),{kind:'status',id:1,title:'Test',focused:false,changed:false,
       busy:false,state:'unknown',unread:0,fiveHour:0,quotaAt});
+    const second=sockets[1].sent.find(msg=>msg.method==='Runtime.evaluate');
+    const row={op:23,title:'\tHello\nWorld ',current:true,state:'running',seconds:2,accountId:'private'};
+    const snapshot={title:'Test',canNavigate:true,sessions:[row, row, {...row,op:50,state:'bad'},
+      {...row,op:42,title:'x'.repeat(73)}, {...row,op:0}, {...row,op:33,seconds:-1}]};
+    sockets[1].listeners.message({data:JSON.stringify({id:second.id,result:{result:{value:snapshot}}})});
+    assert.deepEqual(events.at(-1).sessions,[{op:23,title:'Hello World',current:true,state:'running',seconds:2}]);
+    assert.doesNotMatch(JSON.stringify(events),/private/);
+    const length=sockets[1].sent.length;
+    clients[1].select('23');
+    clients[1].select(42);
+    assert.equal(sockets[1].sent.length,length);
+    clients[1].select(23);
+    assert.match(sockets[1].sent.at(-1).params.expression,/openSession\?\.\(23\)/);
+    assert.equal(sockets[1].sent.at(-1).params.contextId,10);
+    sockets[1].message('Runtime.executionContextsCleared',{});
+    clients[1].select(23);
+    assert.equal(sockets[1].sent.length,length+1);
+    const third=sockets[2].sent.find(msg=>msg.method==='Runtime.evaluate');
+    const huge={title:'\0'.repeat(900),sessions:Array.from({length:200},(_,i)=>({
+      op:i+1,title:'"'.repeat(72),state:'recent',seconds:0,projectId:'private'
+    }))};
+    sockets[2].listeners.message({data:JSON.stringify({id:third.id,result:{result:{value:huge}}})});
+    assert.ok(events.at(-1).sessions.length>0 && events.at(-1).sessions.length<12);
+    assert.ok(JSON.stringify(events.at(-1)).length<=4096);
+    assert.doesNotMatch(JSON.stringify(events.at(-1)),/private/);
     clients[0].ack(1,true);
     assert.match(sockets[0].sent.at(-1).params.expression,/ack\(1,true\)/);
   } finally { for(const client of clients)client.finish(); }

@@ -106,17 +106,17 @@ namespace AgyWindowsTray
             var home = Path.GetDirectoryName(typeof(DelayedHide).Assembly.Location);
             var store = new SettingsStore(home);
             var defaults = store.Load();
-            if (!defaults.HideOnClose || !defaults.HideOnAltF4 || !defaults.HideOnMinimize || defaults.Lightweight)
+            if (!defaults.HideOnClose || !defaults.HideOnAltF4 || !defaults.HideOnMinimize || defaults.Lightweight || defaults.ClickPanel)
                 throw new Exception("Incorrect defaults");
             defaults.HideOnClose = false;
-            defaults.Quiet = defaults.Lightweight = true;
+            defaults.Quiet = defaults.Lightweight = defaults.ClickPanel = true;
             store.Save(defaults);
             var saved = store.Load();
-            if (saved.HideOnClose || !saved.Quiet || !saved.Lightweight) throw new Exception("Settings round trip");
+            if (saved.HideOnClose || !saved.Quiet || !saved.Lightweight || !saved.ClickPanel) throw new Exception("Settings round trip");
             var file = Path.Combine(home, ".gemini", "antigravity", "plugin_data", Program.PluginId, "settings.json");
             File.WriteAllText(file, "{\"SchemaVersion\":1,\"HideOnMinimize\":false}");
             var migrated = store.Load();
-            if (migrated.HideOnMinimize || !migrated.HideOnClose || !migrated.HideOnAltF4) throw new Exception("Settings v1");
+            if (migrated.ClickPanel || migrated.HideOnMinimize || !migrated.HideOnClose || !migrated.HideOnAltF4) throw new Exception("Settings v1");
             File.WriteAllText(file, "{");
             if (!store.Load().HideOnMinimize || !store.LoadFailed) throw new Exception("Corrupt settings");
             File.Delete(file);

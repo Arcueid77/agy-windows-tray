@@ -12,6 +12,7 @@ namespace AgyWindowsTray
         [DataMember(IsRequired = true)] internal bool HideOnMinimize;
         [DataMember] internal bool HideOnClose;
         [DataMember] internal bool HideOnAltF4;
+        [DataMember] internal bool ClickPanel;
         [DataMember] internal bool RestoreRecent;
         [DataMember] internal bool Hotkey;
         [DataMember] internal bool HideAtStartup;

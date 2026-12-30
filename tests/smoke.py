@@ -143,11 +143,18 @@ def panel_height(panel):
 
 def open_settings(panel):
     home_height = panel_height(panel)
-    panel_click(panel, 366, 28)
+    panel_click(panel, 328, 28)
     # Resizing happens before the scrollable settings panel creates and lays out its children.
     wait_for(lambda: visible(panel) and panel_height(panel) > home_height and
              (b := panel_button(panel, 80, 235)) and get_parent(b) != panel, "gear opens settings within panel")
     return home_height
+
+
+def end_settings(panel):
+    # Scroll to the last row. Settings use the same custom scrollbar at every DPI.
+    assert post(panel_button(panel, 26, 27), 0x100, 0x23, 0)
+    wait_for(lambda: (b := panel_button(panel, 180, -37)) and get_parent(b) != panel, "settings scrolled to end")
+    time.sleep(.15)
 
 
 def check_pe(executable):
@@ -234,7 +241,7 @@ def test(package, fixture_path, test_root):
             if index == 0:
                 panel = open_panel(helper, tray)
                 assert not visible(hwnd)
-                panel_click(panel, 80, 154)
+                panel_click(panel, 80, 92)
                 wait_for(lambda: not visible(panel), "selected row dismisses panel")
             elif index == 1:
                 single_click(tray)
@@ -253,13 +260,17 @@ def test(package, fixture_path, test_root):
             return settings_file.exists() and json.loads(settings_file.read_text(encoding="utf-8")).get(key) == value
 
         panel = open_panel(helper, tray)
-        panel_click(panel, 330, 26)
+        panel_click(panel, 291, 26)
         wait_for(lambda: option("Quiet", True), "quiet saved from panel")
-        panel_click(panel, 62, -31)
+        open_settings(panel)
+        end_settings(panel)
+        panel_click(panel, 62, -182)
         wait_for(lambda: option("Lightweight", True), "lightweight saved from panel")
-        panel_click(panel, 62, -31)
+        panel_click(panel, 62, -182)
         wait_for(lambda: option("Lightweight", False), "lightweight disabled from panel")
-        assert post(panel_button(panel, 62, -31), 0x100, 0x1B, 0)
+        panel_click(panel, 26, 27)
+        wait_for(lambda: (b := panel_button(panel, 291, 26)) and get_parent(b) == panel, "settings closed")
+        assert post(panel_button(panel, 291, 26), 0x100, 0x1B, 0)
         wait_for(lambda: not visible(panel), "escape closes panel")
         assert visible(hwnd)
         panel = open_panel(helper, tray)
@@ -454,12 +465,12 @@ def test(package, fixture_path, test_root):
                       quotaAt=int(time.time() * 1000)))
             assert replies.get(timeout=4) == f"arm {key} 1"
         panel = open_panel(helper, tray)
-        panel_click(panel, 224, -31)
+        panel_click(panel, 320, -31)
         wait_for(lambda: not visible(hwnd) and not visible(other) and not visible(panel), "panel hides both windows")
         single_click(tray)
         wait_for(lambda: visible(hwnd) and visible(other) and not visible(panel), "default left click restores all")
         panel = open_panel(helper, tray)
-        panel_click(panel, 224, -31)
+        panel_click(panel, 320, -31)
         wait_for(lambda: not visible(hwnd) and not visible(other) and not visible(panel), "hide both again")
         panel = open_panel(helper, tray)
         panel_click(panel, 80, 154)
@@ -473,13 +484,17 @@ def test(package, fixture_path, test_root):
         assert post(editor, 0x100, 0x0D, 0)
         wait_for(lambda: visible(hwnd) and not visible(panel), "search and Enter restore the matching window")
         panel = open_panel(helper, tray)
-        panel_click(panel, 224, -31)
+        panel_click(panel, 320, -31)
         wait_for(lambda: not visible(hwnd) and not visible(other), "panel hides both after search")
         panel = open_panel(helper, tray)
-        panel_click(panel, 62, -31)
+        open_settings(panel)
+        end_settings(panel)
+        panel_click(panel, 62, -182)
         assert replies.get(timeout=4) == "off"
-        panel_click(panel, 62, -31)
+        panel_click(panel, 62, -182)
         assert replies.get(timeout=4) == "on"
+        panel_click(panel, 26, 27)
+        wait_for(lambda: (b := panel_button(panel, 329, -31)) and get_parent(b) == panel, "restore button on main panel")
         panel_click(panel, 329, -31)
         wait_for(lambda: visible(hwnd) and visible(other) and not visible(panel), "panel restores all")
         panel = open_panel(helper, tray)
@@ -488,10 +503,8 @@ def test(package, fixture_path, test_root):
         panel_click(panel, 366, 154)
         wait_for(lambda: visible(hwnd) != visible(other), "one row hide button")
         open_settings(panel)
-        # Scroll to the last action on short displays, then invoke Exit helper in the row above it.
-        assert post(panel_button(panel, 26, 27), 0x100, 0x23, 0)
-        time.sleep(.2)
-        panel_click(panel, 295, -69)
+        end_settings(panel)
+        panel_click(panel, 295, -81)
         assert helper.wait(timeout=7) == 0
         assert visible(hwnd) and visible(other)
         print("PASS panel task priority, search, single-window hide, hide/restore all, bridge switch and exit with recovery", flush=True)
@@ -508,6 +521,33 @@ def test(package, fixture_path, test_root):
         assert second.wait(timeout=6) == 0
         print("PASS lightweight mode disables CDP and handles sidecar disconnect", flush=True)
 
+        # Use the real temporary helper pipes with a synthetic session list and a fixture-only executable path.
+        settings_file.write_text(json.dumps({"SchemaVersion": 2, "HideOnMinimize": False, "ClickPanel": True}), encoding="utf-8")
+        helper, tray, replies, send = start_bridge()
+        assert replies.get(timeout=4) == "on"
+        sessions = [dict(op=41, title="Recent session", state="idle", seconds=8),
+                    dict(op=42, title="Priority session", state="waiting", seconds=3)]
+        send(dict(kind="status", id=7, title=FIXTURE_CAPTION, sessions=sessions, canNavigate=True))
+        assert replies.get(timeout=4) == "arm 7 1"
+        single_click(tray)
+        panel = wait_for(lambda: (p := window_for(helper, PANEL_CAPTION)) and visible(p) and p, "left-click panel")
+        panel_click(panel, 80, 156)
+        assert replies.get(timeout=4) == "select 7 42"
+        wait_for(lambda: not visible(panel), "session selection dismisses panel")
+        send(dict(kind="status", id=7, title=FIXTURE_CAPTION, sessions=sessions, canNavigate=False))
+        assert replies.get(timeout=4) == "arm 7 1"
+        panel = open_panel(helper, tray)
+        panel_click(panel, 80, 156)
+        wait_for(lambda: not visible(panel), "read-only session wakes the fixture")
+        panel = open_panel(helper, tray)
+        panel_click(panel, 320, -31)
+        wait_for(lambda: not visible(hwnd) and not visible(panel), "hide before quit")
+        panel = open_panel(helper, tray)
+        panel_click(panel, 78, -31)
+        assert replies.get(timeout=4) == "off"  # no select command from a read-only row
+        assert helper.wait(timeout=8) == 0 and fixture.wait(timeout=6) == 0
+        print("PASS left-click panel, session selection over pipes, read-only wake and direct WM_CLOSE to fixture", flush=True)
+        fixture, hwnd = launch_fixture(fixture_path)
         settings_file.write_text(json.dumps({"SchemaVersion": 2, "HideOnMinimize": False, "HideAtStartup": True}), encoding="utf-8")
         saved_settings = settings_file.read_bytes()
         helper, tray = launch_tray()

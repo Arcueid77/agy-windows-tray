@@ -185,6 +185,17 @@ namespace AgyWindowsTray
                         g.DrawArc(p, 10, 18, 4, 3, 15, 150);
                         if (name == "quiet") g.DrawLine(p, 2, 2, 22, 22);
                         break;
+                    case "more":
+                        using (var brush = new SolidBrush(color))
+                            for (int i = 0; i < 3; ++i) g.FillEllipse(brush, 2 + 8 * i, 10, 4, 4);
+                        break;
+                    case "forward":
+                        g.DrawLines(p, new[] { new Point(9,5), new Point(16,12), new Point(9,19) });
+                        break;
+                    case "power":
+                        g.DrawArc(p, 3, 4, 18, 18, -55, 290);
+                        g.DrawLine(p, 12, 2, 12, 11);
+                        break;
                     case "settings":
                         g.DrawPolygon(p, new[] {
                             new PointF(10,2), new PointF(14,2), new PointF(14.8f,4.8f), new PointF(17,6.1f),
@@ -272,6 +283,7 @@ namespace AgyWindowsTray
     internal sealed class PanelButton : Button
     {
         private bool hot;
+        internal bool Hot { get { return hot; } }
         internal float Factor;
         internal bool Selected, Tonal;
         internal PanelTheme Palette;

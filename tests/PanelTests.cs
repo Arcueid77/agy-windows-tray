@@ -3,12 +3,16 @@ using System.Drawing;
 using System.Drawing.Imaging;
 using System.IO;
 using System.Linq;
+using System.Runtime.InteropServices;
 using System.Windows.Forms;
 
 namespace AgyWindowsTray
 {
     internal static class PanelTests
     {
+        [DllImport("user32.dll")]
+        private static extern IntPtr SendMessage(IntPtr hwnd, int message, IntPtr wParam, IntPtr lParam);
+
         private static PanelRow Example(long id, string title, Activity state, long seconds, bool hidden)
         {
             return new PanelRow { Window = new WindowIdentity { Handle = id }, Title = title, State = state,
@@ -76,6 +80,15 @@ namespace AgyWindowsTray
             using (var bitmap = new Bitmap(panel.Width, panel.Height))
             {
                 panel.DrawToBitmap(bitmap, new Rectangle(Point.Empty, bitmap.Size));
+                // WM_PRINT paints siblings in reverse Z order. For an overlapping
+                // flyout, render the actual topmost child last, just as Windows does.
+                if (name == "more")
+                {
+                    var top = panel.GetChildAtPoint(new Point(191, 70));
+                    if (!(top is Panel) || panel.Controls.GetChildIndex(top) != 0)
+                        throw new Exception("Action flyout is behind another control");
+                    top.DrawToBitmap(bitmap, top.Bounds);
+                }
                 // Sample the empty gutter at the same logical height at every scale.
                 if (bitmap.GetPixel(8, 80 * panel.Width / 396).ToArgb() != panel.BackColor.ToArgb())
                     throw new Exception("Panel did not render: " + name);
@@ -115,7 +128,7 @@ namespace AgyWindowsTray
         private static void CheckSettingsEnd(Panel body, PanelButton back, PanelButton last)
         {
             Key(back, Keys.End);
-            if (body.AutoScrollPosition.Y >= 0 || !last.Focused || !body.ClientRectangle.Contains(last.Bounds))
+            if (body.AutoScroll || body.VerticalScroll.Visible || !last.Focused || !body.ClientRectangle.Contains(last.Bounds))
                 throw new Exception("Last settings action is not fully visible after End");
         }
 
@@ -144,7 +157,8 @@ namespace AgyWindowsTray
             var anchor = new Point(-3, 1005);
             PanelCommand command = PanelCommand.RestoreAll;
             WindowIdentity selected = null;
-            using (var panel = new TrayPanel((kind, window) => { command = kind; selected = window; }))
+            PanelRow opened = null;
+            using (var panel = new TrayPanel((kind, window) => { command = kind; selected = window; }, row => opened = row))
             {
                 panel.ArrangeFor(anchor, work, 1, data);
                 panel.Show();
@@ -159,7 +173,7 @@ namespace AgyWindowsTray
                 var back = panel.Controls.OfType<PanelButton>().Single(b => b.TabIndex == 50);
                 var controls = body.Controls.OfType<PanelButton>().OrderBy(b => b.TabIndex).ToList();
                 var commands = new[] { PanelCommand.Minimize, PanelCommand.Close, PanelCommand.AltF4,
-                    PanelCommand.WhenBusy, PanelCommand.Startup, PanelCommand.RecentOnly, PanelCommand.Hotkey,
+                    PanelCommand.WhenBusy, PanelCommand.Startup, PanelCommand.ClickPanel, PanelCommand.RecentOnly, PanelCommand.Hotkey,
                     PanelCommand.Notify, PanelCommand.Quiet, PanelCommand.Light, PanelCommand.RestoreLatest,
                     PanelCommand.Diagnostics, PanelCommand.Restart, PanelCommand.Exit, PanelCommand.Quit };
                 if (gear.Visible || !back.Visible || controls.Count != commands.Length || !work.Contains(panel.Bounds))
@@ -173,14 +187,17 @@ namespace AgyWindowsTray
                     button.PerformClick();
                     if (command != commands[i]) throw new Exception("Wrong setting " + commands[i]);
                 }
+                data.Options.ClickPanel = true;
+                panel.UpdateData(data);
+                if (controls[6].Enabled || controls[5].AccessibleDescription != Program.Text("Panel", "面板")) throw new Exception("Left click preference");
                 data.HasBridge = false;
                 panel.UpdateData(data);
-                if (controls[3].Enabled || controls[7].Enabled || !controls[1].Enabled)
+                if (controls[3].Enabled || controls[8].Enabled || !controls[1].Enabled)
                     throw new Exception("Missing Sidecar was ignored");
                 data.HasBridge = true;
                 data.Light = true;
                 panel.UpdateData(data);
-                if (controls[1].Enabled || controls[2].Enabled || controls[3].Enabled || controls[7].Enabled || !controls[9].Enabled)
+                if (controls[1].Enabled || controls[2].Enabled || controls[3].Enabled || controls[8].Enabled || !controls[10].Enabled)
                     throw new Exception("Lightweight settings");
                 data.Light = false;
                 panel.UpdateData(data);
@@ -215,6 +232,10 @@ namespace AgyWindowsTray
                 panel.UpdateData(data);
                 Render(panel, folder, "light");
                 if (panel.BackColor.ToArgb() != Color.White.ToArgb()) throw new Exception("Light theme");
+                Key(sort, Keys.Control | Keys.K);
+                filter.Text = "搜索 Atlas";
+                Render(panel, folder, "search-light");
+                Key(filter, Keys.Escape);
                 data.Theme = "not-a-color";
                 panel.UpdateData(data);
                 if (panel.BackColor.ToArgb() != Color.White.ToArgb()) throw new Exception("Invalid theme");
@@ -227,36 +248,151 @@ namespace AgyWindowsTray
                     gear.PerformClick();
                     Render(panel, folder, "settings-" + (int)(zoom * 100));
                     // Windows can cap the form height below the simulated monitor's work area.
-                    // Compare the actual client height to the full 620 logical pixels at this DPI.
-                    bool needsScroll = panel.ClientSize.Height < (int)Math.Round(620 * zoom);
+                    // Compare the actual client height to the full 700 logical pixels at this DPI.
+                    bool needsScroll = panel.ClientSize.Height < (int)Math.Round(700 * zoom);
                     if (!work.Contains(panel.Bounds) || body.HorizontalScroll.Visible ||
-                        body.VerticalScroll.Visible != needsScroll)
+                        body.AutoScroll || body.VerticalScroll.Visible)
                         throw new Exception(String.Format("Settings at {0}: form {1}, body {2}, content {3}, H={4}, V={5}",
                             zoom, panel.ClientSize, body.ClientSize, body.AutoScrollMinSize,
                             body.HorizontalScroll.Visible, body.VerticalScroll.Visible));
                     if (needsScroll) CheckSettingsEnd(body, back, controls.Last());
                     back.PerformClick();
                 }
+                var one = new PanelData { Theme = PanelTheme.DefaultDark, HasBridge = true, Unread = 1,
+                    FiveHour = 76, Weekly = 42 };
+                var windowRow = Example(6, "Antigravity", Activity.Idle, 12, false);
+                windowRow.WindowNumber = 1;
+                one.Windows.Add(windowRow);
+                var sample = new Report { id = 7, canNavigate = true, sessions = new[] {
+                    new SessionReport { op = 31, title = "搜索结果排序与键盘交互", state = "running", current = true, seconds = 248 },
+                    new SessionReport { op = 32, title = "Atlas API · 发布检查", state = "waiting", seconds = 83 },
+                    new SessionReport { op = 33, title = "设计新手引导", state = "unread", seconds = 302 },
+                    new SessionReport { op = 34, title = "Windows Tray · 回归测试", state = "error", seconds = 41 },
+                    new SessionReport { op = 35, title = "整理更新日志", state = "finished", seconds = 110 },
+                    new SessionReport { op = 36, title = "主题配色", state = "idle", seconds = 3652 },
+                    new SessionReport { op = 0, title = "Invalid", state = "idle" },
+                    new SessionReport { op = 36, title = "Duplicate", state = "idle" },
+                    new SessionReport { op = 37, title = new String('a', 73), state = "idle" },
+                    new SessionReport { op = 38, title = "Invalid", state = "unsupported" },
+                    new SessionReport { op = 39, title = "Invalid", state = "idle", seconds = -5 }
+                } };
+                windowRow.ReadSessions(sample);
+                if (one.Rows(true).Count != 6 || one.Rows(true)[0].Operation != 34 || one.Rows(false)[0].Operation != 31)
+                    throw new Exception("Session payload validation or order");
+                panel.ArrangeFor(anchor, work, 1, one);
+                var rowButton = buttons.Single(b => b.TabIndex == 4);
+                var eyeButton = buttons.Single(b => b.TabIndex == 5);
+                var quit = buttons.Single(b => b.TabIndex == 31);
+                var restore = buttons.Single(b => b.TabIndex == 32);
+                var hide = buttons.Single(b => b.TabIndex == 33);
+                var more = buttons.Single(b => b.TabIndex == 30);
+                Render(panel, folder, "sessions");
+                one.Light = true;
+                if (!one.Compact || one.Rows(true).Any(b => b.IsSession)) throw new Exception("Leaked sessions in lightweight mode");
+                one.Light = one.HasBridge = false;
+                if (!one.Compact || one.Rows(true).Any(b => b.IsSession)) throw new Exception("Leaked sessions after disconnect");
+                one.HasBridge = true;
+                if (eyeButton.Visible || restore.Visible || restore.Enabled || !hide.Visible || !hide.Enabled)
+                    throw new Exception("Single window with sessions should offer Hide window only");
+                rowButton.PerformClick();
+                if (opened == null || opened.Operation != 34 || opened.PageId != 7 || opened.Window.Handle != 6)
+                    throw new Exception("Session click selected wrong operation");
+                sort.PerformClick();
+                rowButton.PerformClick();
+                if (opened.Operation != 31) throw new Exception("Recent session sort");
+                sort.PerformClick();
+                Key(sort, Keys.Control | Keys.K);
+                filter.Text = "Atlas";
+                Key(filter, Keys.Enter);
+                if (opened.Operation != 32) throw new Exception("Session search");
+                Key(filter, Keys.Escape);
+                foreach (var row in windowRow.Sessions) row.CanNavigate = false;
+                panel.UpdateData(one);
+                Render(panel, folder, "sessions-readonly");
+                if (rowButton.AccessibleDescription != Program.Text("Status only. Click to wake the window.", "仅展示状态，点击唤醒窗口"))
+                    throw new Exception("Missing session fallback notice");
+                more.PerformClick();
+                Render(panel, folder, "more");
+                var flyout = panel.Controls.OfType<Panel>().Single(b => b.Visible);
+                var options = flyout.Controls.OfType<PanelButton>().OrderBy(b => b.TabIndex).ToList();
+                var quick = new[] { PanelCommand.Diagnostics, PanelCommand.Restart, PanelCommand.Exit, PanelCommand.Quit };
+                Key(options[0], Keys.Escape);
+                if (flyout.Visible) throw new Exception("Escape left flyout open");
+                for (int i = 0; i < quick.Length; i++)
+                {
+                    more.PerformClick();
+                    options[i].PerformClick();
+                    if (command != quick[i] || flyout.Visible) throw new Exception("Quick action " + i);
+                }
+                hide.PerformClick();
+                if (command != PanelCommand.HideAll) throw new Exception("Wrong single hide action");
+                quit.PerformClick();
+                if (command != PanelCommand.Quit) throw new Exception("Wrong quit action");
+                var other = Example(7, "Secondary", Activity.Idle, -1, false);
+                one.Windows.Add(other);
+                panel.UpdateData(one);
+                Render(panel, folder, "mixed");
+                if (!eyeButton.Visible || one.Rows(true).Count != 7) throw new Exception("Window fallback for unmatched page");
+                eyeButton.PerformClick();
+                if (command != PanelCommand.Hide || selected.Handle != 6) throw new Exception("Session eye target");
+                one.Windows.Remove(other);
+                Key(sort, Keys.Control | Keys.K);
+                filter.Text = "missing";
+                windowRow.Sessions.Clear();
+                windowRow.Hidden = true;
+                panel.UpdateData(one);
+                Render(panel, folder, "single-window");
+                if (sort.Visible || filter.Visible || !rowButton.Visible || !restore.Visible || !restore.Enabled || hide.Visible)
+                    throw new Exception("Single-window fallback or restore state");
+                Key(rowButton, Keys.Control | Keys.K);
+                if (filter.Visible) throw new Exception("Search visible in compact mode");
+                restore.PerformClick();
+                if (command != PanelCommand.RestoreAll) throw new Exception("Wrong restore action");
                 var standalone = new PanelData { ForceLight = true, Light = true };
                 standalone.Windows.Add(Example(9, new String('W', 511), Activity.Unknown, -1, false));
                 panel.ArrangeFor(new Point(-1920, -80), work, 1, standalone);
                 Render(panel, folder, "lightweight");
-                if (buttons.Single(b => b.TabIndex == 31).Enabled) throw new Exception("Forced light switch enabled");
+                standalone.Unread = 121;
+                panel.UpdateData(standalone);
+                Render(panel, folder, "lightweight-unread");
+                standalone.Unread = 0;
+                if (!quit.Enabled || sort.Visible || !hide.Visible || restore.Visible || eyeButton.Visible)
+                    throw new Exception("Lightweight compact layout");
                 if (!buttons.Single(b => b.TabIndex == 4).Visible) throw new Exception("Window-only row disappeared");
-                buttons.Single(b => b.TabIndex == 5).PerformClick();
-                if (command != PanelCommand.Hide || selected.Handle != 9) throw new Exception("Window hide button");
                 for (int i = 0; i < 30; i++)
                     standalone.Windows.Add(Example(10 + i, "Window " + i, Activity.Unknown, -1, false));
                 var small = new Rectangle(-800, 0, 540, 480);
                 panel.ArrangeFor(new Point(-800, 0), small, 1.25f, standalone);
                 Render(panel, folder, "small-screen");
+                eyeButton.PerformClick();
+                if (command != PanelCommand.Hide || selected.Handle != 9) throw new Exception("Window hide button");
                 if (!small.Contains(panel.Bounds)) throw new Exception("Oversized window on short work area");
                 gear.PerformClick();
                 Render(panel, folder, "settings-small");
-                if (controls[9].Enabled || !small.Contains(panel.Bounds) || !body.VerticalScroll.Visible)
+                if (controls[10].Enabled || !small.Contains(panel.Bounds) || body.VerticalScroll.Visible || body.AutoScroll)
                     throw new Exception("Forced lightweight or short settings page");
+                int initialTop = controls[0].Top;
+                SendMessage(controls[0].Handle, 0x020A, (IntPtr)(-120 << 16), IntPtr.Zero);
+                Application.DoEvents();
+                if (controls[0].Top >= initialTop) throw new Exception("Settings wheel from row did not scroll");
+                Key(back, Keys.Home);
+                foreach (var target in controls.Where(b => b.Enabled))
+                {
+                    Key(panel.ActiveControl, Keys.Down);
+                    if (!target.Focused || !body.ClientRectangle.Contains(target.Bounds))
+                        throw new Exception("Invisible settings focus " + target.AccessibleName);
+                }
+                Key(controls.Last(), Keys.Home);
+                Key(back, Keys.PageDown);
+                if (controls[0].Top >= initialTop) throw new Exception("PageDown did not scroll");
+                Render(panel, folder, "settings-small-middle");
+                Key(panel.ActiveControl, Keys.PageUp);
+                if (controls[0].Top != initialTop) throw new Exception("PageUp did not scroll");
                 CheckSettingsEnd(body, back, controls.Last());
-                Key(controls.Last(), Keys.Escape);
+                Render(panel, folder, "settings-small-bottom");
+                Key(controls.Last(), Keys.Home);
+                if (controls[0].Top != initialTop || !back.Focused) throw new Exception("Home did not scroll");
+                Key(back, Keys.Escape);
                 if (!gear.Visible || body.Visible) throw new Exception("Escape from settings");
                 var firstRow = buttons.Single(b => b.TabIndex == 4);
                 Key(firstRow, Keys.End);
