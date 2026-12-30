@@ -10,12 +10,15 @@ namespace AgyWindowsTray
         private const uint NotificationFlags = 1 | 2 | 4; // message, icon, tooltip
         private readonly uint taskbarCreated = Windows.RegisterWindowMessage("TaskbarCreated");
         private readonly Action restore, popup, exit;
-        internal Action NotificationClick, Resume;
+        internal Action NotificationClick, Resume, DoubleClick;
+        internal Action<Point> SingleClick;
         internal bool Shortcut;
         private IntPtr badge, original;
         private Activity drawn;
         private bool bright;
-        private long lastClick;
+        private readonly Timer clickTimer = new Timer();
+        private Point clickPoint;
+        private bool ignoreRelease;
         private Windows.NotifyData icon;
         private IntPtr shell;
         private uint shellPid;
@@ -28,6 +31,10 @@ namespace AgyWindowsTray
             this.restore = restore;
             this.popup = popup;
             this.exit = exit;
+            clickTimer.Tick += delegate {
+                clickTimer.Stop();
+                if (Ready) SingleClick(clickPoint);
+            };
             // TaskbarCreated is broadcast to top-level windows.
             CreateHandle(new CreateParams { Caption = Program.Caption, ExStyle = 0x80 });
             icon = new Windows.NotifyData {
@@ -118,6 +125,8 @@ namespace AgyWindowsTray
         {
             if (taskbarCreated != 0 && (uint)message.Msg == taskbarCreated)
             {
+                clickTimer.Stop();
+                ignoreRelease = false;
                 registered = false;
                 EnsureRegistered();
                 return;
@@ -128,18 +137,33 @@ namespace AgyWindowsTray
                     if (message.WParam.ToInt64() == 1)
                     {
                         long eventId = message.LParam.ToInt64();
-                        if (eventId == Windows.WmLeftUp || eventId == Windows.WmLeftDblClk)
+                        // Explorer sends UP, DBLCLK, UP. Do not briefly flash a panel
+                        // or re-open it on the trailing release after restoring all.
+                        if (eventId == Windows.WmLeftDown) ignoreRelease = false;
+                        else if (eventId == Windows.WmLeftDblClk)
                         {
-                            long now = System.Diagnostics.Stopwatch.GetTimestamp();
-                            if (now - lastClick > System.Diagnostics.Stopwatch.Frequency * SystemInformation.DoubleClickTime / 1000) restore();
-                            lastClick = now;
+                            clickTimer.Stop();
+                            ignoreRelease = true;
+                            DoubleClick();
                         }
-                        if (eventId == 0x405 && NotificationClick != null) NotificationClick();
-                        if (eventId == Windows.WmRightUp) popup();
+                        else if (eventId == Windows.WmLeftUp)
+                        {
+                            if (ignoreRelease) { ignoreRelease = false; return; }
+                            clickPoint = Cursor.Position;
+                            clickTimer.Interval = Math.Max(1, SystemInformation.DoubleClickTime);
+                            clickTimer.Start();
+                        }
+                        else if (eventId == 0x405 || eventId == Windows.WmRightUp)
+                        {
+                            clickTimer.Stop();
+                            ignoreRelease = false;
+                            if (eventId == Windows.WmRightUp) popup();
+                            else if (NotificationClick != null) NotificationClick();
+                        }
                     }
                     return;
                 case 0x0312: // WM_HOTKEY
-                    if (Shortcut && message.WParam.ToInt32() == 73) restore();
+                    if (Shortcut && message.WParam.ToInt32() == 73) { clickTimer.Stop(); restore(); }
                     return;
                 case 0x0218: // WM_POWERBROADCAST
                     if ((message.WParam.ToInt32() == 18 || message.WParam.ToInt32() == 7) && Resume != null) Resume();
@@ -156,6 +180,7 @@ namespace AgyWindowsTray
 
         public void Dispose()
         {
+            clickTimer.Dispose();
             SetShortcut(false);
             Windows.Shell_NotifyIcon(Windows.NimDelete, ref icon);
             if (badge != IntPtr.Zero) Windows.DestroyIcon(badge);

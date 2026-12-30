@@ -1,4 +1,4 @@
-param([string] $PackagePath, [switch] $Headless)
+param([string] $PackagePath, [switch] $Headless, [string] $PreviewDirectory, [string] $PreviewCulture)
 
 $ErrorActionPreference = 'Stop'
 $root = (Resolve-Path -LiteralPath (Join-Path $PSScriptRoot '..')).ProviderPath
@@ -24,11 +24,12 @@ $references = foreach ($name in @('System','System.Core','System.Drawing','Syste
 }
 $sources = @(Get-ChildItem -LiteralPath (Join-Path $root 'src') -Filter '*.cs' -File | ForEach-Object { $_.FullName })
 $opts = @('/nologo','/noconfig','/langversion:5','/codepage:65001','/target:exe','/platform:x64','/warnaserror+','/main:AgyWindowsTray.DelayedHide')
-$opts += ('/out:' + $probe), (Join-Path $root 'tests\DelayedHide.cs')
+$opts += ('/out:' + $probe), (Join-Path $root 'tests\DelayedHide.cs'), (Join-Path $root 'tests\PanelTests.cs')
 & (Join-Path $framework 'csc.exe') @opts @references @sources
 if ($LASTEXITCODE) { throw 'Regression test compilation failed.' }
-& $probe
-if ($LASTEXITCODE) { throw 'Recovery or preference tests failed.' }
+if ($PreviewDirectory) { & $probe $PreviewDirectory $PreviewCulture }
+else { & $probe }
+if ($LASTEXITCODE) { throw 'Recovery, panel or preference tests failed.' }
 $env:TRAY_TEST_ROOT = $package
 & node --test (Join-Path $root 'tests\sidecar.test.mjs')
 if ($LASTEXITCODE) { throw 'Sidecar tests failed.' }

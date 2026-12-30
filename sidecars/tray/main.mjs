@@ -53,8 +53,8 @@ export function isHubPage(target, port) {
   } catch { return false; }
 }
 
-// Runs in the top-level hub page. Return only title, focus, aggregate counts
-// and bounded state names. Never send task contents or conversation IDs.
+// Runs in the top-level hub page. Only bounded status, title, aggregate counts,
+// six RGB colors and cached percentages leave the page. Never send task contents or account IDs.
 export function observePage() {
   if (globalThis !== globalThis.top || !['localhost','127.0.0.1','[::1]'].includes(location.hostname) ||
       !(location.protocol === 'https:' || (location.protocol === 'http:' && location.port)) ||
@@ -80,6 +80,44 @@ export function observePage() {
       if (Number.isSafeInteger(count)) unread = Math.max(unread, Math.min(count, 999999));
     }
   } catch { /* An adapter being reloaded must not disable the window controls. */ }
+  const quota = {};
+  try {
+    // The normal quota service may issue a request. Only inspect the already
+    // fulfilled local cache, and keep the lowest remaining pool for each period.
+    const adapter = globalThis.__agyNativeAdapter;
+    const entry = adapter?.active && adapter.store?.()?.getState?.()?.modelQuotaApi?.queries?.all;
+    const now = Date.now(), stamp = entry?.fulfilledTimeStamp;
+    if (entry?.status === 'fulfilled' && !entry.error && !entry.readFailed && !entry.data?.readFailed &&
+        Number.isSafeInteger(stamp) && stamp > 0 && stamp <= now && now - stamp < 300_000 &&
+        Array.isArray(entry.data?.groups)) {
+      for (const group of entry.data.groups.slice(0, 64)) {
+        if (!Array.isArray(group?.buckets)) continue;
+        for (const b of group.buckets.slice(0, 64)) {
+          if (!b || b.disabled) continue;
+          const fraction = b.remaining?.case === 'remainingFraction' ? b.remaining.value : b.remainingFraction;
+          if (!Number.isFinite(fraction) || fraction < 0 || fraction > 1) continue;
+          const reset = b.resetTimeMs ?? (b.resetTime?.seconds != null ? Number(b.resetTime.seconds) * 1000 :
+            typeof b.resetTime === 'string' ? Date.parse(b.resetTime) : null);
+          if (reset != null && (!Number.isFinite(reset) || reset <= now)) continue;
+          const id = typeof b.bucketId === 'string' ? b.bucketId : '';
+          const period = b.window === 'weekly' || /weekly/i.test(id) ? 'weekly' :
+            b.window === '5h' || /5h/i.test(id) ? 'fiveHour' : null;
+          if (!period) continue;
+          quota[period] = Math.min(quota[period] ?? 100, Math.round(fraction * 100));
+          quota.quotaAt = stamp;
+        }
+      }
+    }
+  } catch { /* Missing or changing cache schemas never affect tray actions. */ }
+  let theme;
+  try {
+    // Read the client's resolved theme tokens. Do not forward CSS or resources.
+    const style = getComputedStyle(document.body);
+    const colors = ['background','foreground','primary','success','warning','error']
+      .map(key => style.getPropertyValue('--' + key).trim());
+    if (colors.every(value => /^#[0-9a-f]{6}$/i.test(value)))
+      theme = colors.map(value => value.slice(1)).join('');
+  } catch { /* Older clients may not expose a theme. */ }
   if (unread && (state === 'unknown' || state === 'idle')) state = 'unread';
   const key = '__agyWindowsTrayV2';
   if (!globalThis[key]) {
@@ -126,7 +164,7 @@ export function observePage() {
   }
   const changed = globalThis[key].route !== location.pathname;
   globalThis[key].route = location.pathname;
-  return { title, focused, unread, state, busy, changed };
+  return { title, focused, unread, state, busy, changed, ...quota, ...(theme ? {theme} : {}) };
 }
 
 const observe = '(' + observePage.toString() + ')()';
@@ -187,7 +225,18 @@ export function attach(target, id, report, closed, Socket = WebSocket) {
       sample = stale = 0;
       const value = message.result?.result?.value;
       if (!value || typeof value.title !== 'string') { report({ kind: 'gone', id }); return; }
+      const quota = {};
+      if (Number.isSafeInteger(value.quotaAt) && value.quotaAt > 0 &&
+          value.quotaAt <= Date.now() && Date.now() - value.quotaAt < 300_000) {
+        for (const key of ['fiveHour', 'weekly']) {
+          if (!Number.isInteger(value[key]) || value[key] < 0 || value[key] > 100) continue;
+          quota[key] = value[key];
+          quota.quotaAt = value.quotaAt;
+        }
+      }
       report({ kind: 'status', id, title: value.title.slice(0,511), focused: value.focused === true,
+        ...(typeof value.theme === 'string' && /^[0-9a-f]{36}$/i.test(value.theme) ? {theme:value.theme} : {}),
+        ...quota,
         state: ['idle','running','waiting','unread','error'].includes(value.state) ? value.state : 'unknown',
         changed: value.changed === true, busy: value.busy === true, unread: Number.isInteger(value.unread) ? Math.min(999999, Math.max(0,value.unread)) : 0 });
     }

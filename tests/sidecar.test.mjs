@@ -84,6 +84,55 @@ test('reports only aggregate flags, respects waiting/error, degrades to title co
   assert.equal(read(),null);
 });
 
+test('reads only six bounded theme colors and ignores unsupported theme data', () => {
+  const {ctx,read} = renderer();
+  const colors = { '--background':'#1A1B26', '--foreground':'#A9B1D6', '--primary':'#7AA2F7',
+    '--success':'#7aae66', '--warning':'#f3c949', '--error':'#de5555' };
+  ctx.getComputedStyle=()=>({getPropertyValue:key=>colors[key]});
+  assert.equal(read().theme,'1A1B26A9B1D67AA2F77aae66f3c949de5555');
+  colors['--error']='url(untrusted)';
+  assert.equal(read().theme,undefined);
+  colors['--error']=null;
+  assert.equal(read().theme,undefined);
+});
+
+test('only recent cached quota minima cross the page boundary, without calling a live service', () => {
+  const {ctx, read, advance} = renderer();
+  let requested = false;
+  const entry = { status:'fulfilled', fulfilledTimeStamp:1, data:{ groups:[
+    {displayName:'private account', buckets:[
+      {bucketId:'test-5h', remainingFraction:.72},
+      {window:'5h', remaining:{case:'remainingFraction', value:.38}},
+      {bucketId:'unknown', remainingFraction:.01},
+      {bucketId:'private-weekly', remainingFraction:.49},
+      {window:'weekly', remainingFraction:.03, disabled:true},
+      {window:'weekly', remainingFraction:.02, resetTimeMs:1},
+      {window:'weekly', remainingFraction:-1}
+    ]}
+  ]}};
+  ctx.__agyNativeAdapter = {
+    active:true, retrieveUserQuotaSummary:() => { requested=true; },
+    store:()=>({getState:()=>({modelQuotaApi:{queries:{all:entry}}})})
+  };
+  const snapshot = read();
+  assert.equal(snapshot.fiveHour,38);
+  assert.equal(snapshot.weekly,49);
+  assert.equal(JSON.stringify(snapshot).includes('private'),false);
+  entry.data.groups[0].buckets[0].remainingFraction = 0;
+  assert.equal(read().fiveHour,0);
+  entry.status = 'rejected';
+  assert.equal(read().quotaAt,undefined);
+  entry.status = 'fulfilled';
+  entry.data.readFailed = true;
+  assert.equal(read().quotaAt,undefined);
+  entry.data.readFailed = false;
+  for (let i=0; i<50; i++) advance();
+  assert.equal(read().weekly,undefined);
+  entry.fulfilledTimeStamp = 500000;
+  assert.equal(read().fiveHour,undefined);
+  assert.equal(requested,false);
+});
+
 test('each CDP client keeps its own request identity and ignores other contexts', () => {
   const sockets=[], events=[];
   class FakeSocket {
@@ -103,6 +152,13 @@ test('each CDP client keeps its own request identity and ignores other contexts'
         socket.message('Runtime.bindingCalled',{name:'__agyTrayHideV2',payload:'1',executionContextId});
     }
     assert.deepEqual(events,[{kind:'close',id:1,seq:1},{kind:'close',id:2,seq:1}]);
+    const sample = sockets[0].sent.find(msg => msg.method === 'Runtime.evaluate');
+    const quotaAt = Date.now();
+    sockets[0].listeners.message({data:JSON.stringify({id:sample.id,result:{result:{value:{
+      title:'Test', weekly:103, fiveHour:0, quotaAt, account:'private', theme:'not a color'
+    }}}})});
+    assert.deepEqual(events.at(-1),{kind:'status',id:1,title:'Test',focused:false,changed:false,
+      busy:false,state:'unknown',unread:0,fiveHour:0,quotaAt});
     clients[0].ack(1,true);
     assert.match(sockets[0].sent.at(-1).params.expression,/ack\(1,true\)/);
   } finally { for(const client of clients)client.finish(); }

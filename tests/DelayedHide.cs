@@ -26,8 +26,13 @@ namespace AgyWindowsTray
         private static Exception failure;
         private static int count, failed;
 
-        public static int Main()
+        private static string previewDirectory;
+        private static string previewCulture;
+
+        public static int Main(string[] args)
         {
+            if (args.Length > 0) previewDirectory = args[0];
+            if (args.Length > 1) previewCulture = args[1];
             // No permission to switch the visible desktop. Only test threads use this desktop.
             testDesktop = CreateDesktop("TrayTest" + Guid.NewGuid().ToString("N"),
                 IntPtr.Zero, IntPtr.Zero, 0, 0x00c3, IntPtr.Zero);
@@ -58,6 +63,17 @@ namespace AgyWindowsTray
             try
             {
                 BindDesktop();
+                if (!String.IsNullOrEmpty(previewCulture))
+                    Thread.CurrentThread.CurrentUICulture = new System.Globalization.CultureInfo(previewCulture);
+                Application.ThreadException += delegate(object sender, ThreadExceptionEventArgs e) {
+                    Console.Error.WriteLine(e.Exception.GetType().FullName);
+                    Console.Error.WriteLine(e.Exception.Message);
+                    Console.Error.WriteLine(e.Exception.StackTrace);
+                    Environment.Exit(3);
+                };
+                Application.EnableVisualStyles();
+                Console.WriteLine("Rendering native panel on isolated desktop");
+                PanelTests.Run(previewDirectory);
                 CheckPreferences();
                 CheckCaptionMapping();
                 foreach (int delay in new[] { 100, 1300, 1300 })
@@ -140,6 +156,16 @@ namespace AgyWindowsTray
                 var report = new Report { id = 1, title = "(2) " + full };
                 var page = pages.Update(report, new[] { a });
                 if (page == null || !page.Window.Matches(a)) throw new Exception("Truncated caption was not armed");
+                long baseline = page.StateSince;
+                Thread.Sleep(2);
+                if (pages.Update(report, new[] { a }).StateSince != baseline) throw new Exception("Poll reset the state clock");
+                var busy = pages.Update(new Report { id = 1, title = full, state = "running" }, new[] { a });
+                if (busy.StateSince <= baseline) throw new Exception("Activity must reset the state clock");
+                if (!pages.Update(new Report { id = 1, title = full, state = "idle" }, new[] { a }).JustFinished)
+                    throw new Exception("Running to idle did not record the end of activity");
+                var changed = pages.Update(new Report { id = 1, title = full, state = "idle", changed = true }, new[] { a });
+                if (changed.JustFinished || changed.StateSince != changed.Updated)
+                    throw new Exception("Navigation carried over duration or completion");
                 if (pages.Update(new Report { id = 2, title = full }, new[] { a }) != null)
                     throw new Exception("A second page stole an owned window");
                 page = pages.Update(report, new[] { b, a });

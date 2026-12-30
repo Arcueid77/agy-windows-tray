@@ -18,6 +18,7 @@ PLUGIN = "agy-powertools-mods-windows-tray"
 MARKER = PLUGIN + ".recovery.v1"
 HEARTBEAT = "agy-tray-fixture-heartbeat"
 TRAY_CAPTION = "Antigravity Windows Tray"
+PANEL_CAPTION = TRAY_CAPTION + " Panel"
 FIXTURE_CAPTION = "Antigravity Tray Acceptance Fixture"
 
 
@@ -41,6 +42,8 @@ get_property = bind(USER, "GetPropW", w.HANDLE, w.HWND, w.LPCWSTR)
 set_property = bind(USER, "SetPropW", w.BOOL, w.HWND, w.LPCWSTR, w.HANDLE)
 remove_property = bind(USER, "RemovePropW", w.HANDLE, w.HWND, w.LPCWSTR)
 register_message = bind(USER, "RegisterWindowMessageW", w.UINT, w.LPCWSTR)
+client_rect = bind(USER, "GetClientRect", w.BOOL, w.HWND, ct.POINTER(w.RECT))
+child_at = bind(USER, "ChildWindowFromPointEx", w.HWND, w.HWND, w.POINT, w.UINT)
 
 
 class IconIdentifier(ct.Structure):
@@ -92,6 +95,50 @@ def wait_for(predicate, label, timeout=9):
 def tray_exists(hwnd):
     identity = IconIdentifier(size=ct.sizeof(IconIdentifier), window=hwnd, id=1)
     return icon_rect(ct.byref(identity), ct.byref(w.RECT())) == 0
+
+
+def open_panel(helper, tray):
+    assert post(tray, 0x8001, 1, 0x201) and post(tray, 0x8001, 1, 0x202)
+    return wait_for(lambda: (p := window_for(helper, PANEL_CAPTION)) and visible(p) and p, "single click opens panel")
+
+
+def double_click(tray):
+    for message in (0x201, 0x202, 0x203, 0x202):
+        assert post(tray, 0x8001, 1, message)
+
+
+def panel_button(panel, x, y):
+    # Address a real button of our temporary helper in 96-DPI layout units.
+    rect = w.RECT()
+    assert client_rect(panel, ct.byref(rect))
+    scale = rect.right / 396
+    point = w.POINT(round(x * scale), round(y * scale) + (rect.bottom if y < 0 else 0))
+    button = child_at(panel, point, 3)
+    assert button and button != panel, f"missing panel button at {x},{y}"
+    return button
+
+
+def panel_click(panel, x, y):
+    assert post(panel_button(panel, x, y), 0xF5, 0, 0)  # BM_CLICK
+
+
+def popup_for(helper):
+    found = []
+
+    @ENUM
+    def visit(hwnd, _):
+        owner = w.DWORD()
+        window_thread(hwnd, ct.byref(owner))
+        if owner.value == helper.pid and visible(hwnd):
+            caption = ct.create_unicode_buffer(160)
+            window_text(hwnd, caption, len(caption))
+            rect = w.RECT()
+            if not caption.value and client_rect(hwnd, ct.byref(rect)) and rect.right > 100 and rect.bottom > 100:
+                found.append(hwnd)
+        return True
+
+    enum_windows(visit, 0)
+    return found[0] if found else None
 
 
 def check_pe(executable):
@@ -161,7 +208,9 @@ def test(package, fixture_path, test_root):
         assert show_window(hwnd, 9)
         wait_for(lambda: visible(hwnd) and not iconic(hwnd), "initial restore")
         time.sleep(1.45)
-        assert visible(hwnd) and not iconic(hwnd)
+        assert visible(hwnd) and not iconic(hwnd), (
+            "initial restore changed", visible(hwnd), iconic(hwnd), bool(get_property(hwnd, MARKER)),
+            "fixture exit", fixture.poll(), "helper exit", helper.poll())
         print("PASS one helper and already-minimized window remains visible after first restore", flush=True)
 
         for index in range(3):
@@ -173,13 +222,51 @@ def test(package, fixture_path, test_root):
             before = get_property(hwnd, HEARTBEAT)
             wait_for(lambda: get_property(hwnd, HEARTBEAT) > before, "background task heartbeat while hidden")
             assert fixture.poll() is None and not visible(hwnd)
-            assert post(tray, 0x8001, 1, 0x202)  # Explorer left-click callback
+            if index == 0:
+                panel = open_panel(helper, tray)
+                assert not visible(hwnd)
+                panel_click(panel, 80, 154)
+                wait_for(lambda: not visible(panel), "selected row dismisses panel")
+            else:
+                double_click(tray)
             wait_for(lambda: visible(hwnd) and not iconic(hwnd), "tray click restores original HWND")
             if index == 2:
                 assert zoomed(hwnd)
             time.sleep(0.8)
-            assert visible(hwnd) and not iconic(hwnd)
+            assert visible(hwnd) and not iconic(hwnd) and not visible(panel)
         print("PASS three minimize/restore cycles, preserved maximized state and continuous fixture work", flush=True)
+
+        settings_file = state / "settings.json"
+
+        def option(key, value):
+            return settings_file.exists() and json.loads(settings_file.read_text(encoding="utf-8")).get(key) == value
+
+        panel = open_panel(helper, tray)
+        panel_click(panel, 330, 26)
+        wait_for(lambda: option("Quiet", True), "quiet saved from panel")
+        panel_click(panel, 62, -31)
+        wait_for(lambda: option("Lightweight", True), "lightweight saved from panel")
+        panel_click(panel, 62, -31)
+        wait_for(lambda: option("Lightweight", False), "lightweight disabled from panel")
+        assert post(panel_button(panel, 62, -31), 0x100, 0x1B, 0)
+        wait_for(lambda: not visible(panel), "escape closes panel")
+        assert visible(hwnd)
+        panel = open_panel(helper, tray)
+        panel_click(panel, 366, 28)
+        wait_for(lambda: not visible(panel), "more button dismisses panel")
+        menu = wait_for(lambda: popup_for(helper), "more button opens settings menu")
+        assert post(menu, 0x100, 0x1B, 0)
+        wait_for(lambda: not visible(menu), "escape closes settings")
+        assert post(tray, 0x8001, 1, 0x202) and post(tray, 0x8001, 1, 0x205)
+        menu = wait_for(lambda: popup_for(helper), "right click opens classic menu")
+        time.sleep(0.8)
+        assert not visible(panel) and visible(menu)
+        assert post(menu, 0x100, 0x1B, 0)
+        wait_for(lambda: not visible(menu), "escape closes classic menu")
+        panel = open_panel(helper, tray)
+        assert post(panel, 0x6, 1, 0) and post(panel, 0x6, 0, hwnd)  # WM_ACTIVATE, then WA_INACTIVE
+        wait_for(lambda: not visible(panel), "panel closes on deactivation")
+        print("PASS panel toggles, Escape, deactivation, settings, right-click menu and double-click suppression", flush=True)
 
         decoy_path = test_root / "decoy" / fixture_path.name
         decoy_path.parent.mkdir()
@@ -269,7 +356,7 @@ def test(package, fixture_path, test_root):
         assert start([target, "--hide-foreground", "--home", home]).wait(timeout=8) == 0
         wait_for(lambda: not visible(hwnd), "close-to-tray still hides when minimize-to-tray is disabled")
         assert get_property(hwnd, MARKER)
-        assert post(tray, 0x8001, 1, 0x202)
+        double_click(tray)
         wait_for(lambda: visible(hwnd) and not iconic(hwnd), "tray click restores window hidden via --hide-foreground")
         assert post(tray, 0x10, 0, 0)
         assert helper.wait(timeout=7) == 0
@@ -346,6 +433,50 @@ def test(package, fixture_path, test_root):
         assert helper.wait(timeout=8) == 0
         assert visible(hwnd) and visible(other)
         print("PASS two attributed closes, truncated title changed after arm, stale/unknown targets rejected, recent-only restore and clean stop", flush=True)
+
+        settings_file.write_text(json.dumps({"SchemaVersion": 2, "HideOnMinimize": False, "Notify": False}), encoding="utf-8")
+        helper, tray, replies, send = start_bridge()
+        assert replies.get(timeout=4) == "on"
+        for key, title, status in [(1, FIXTURE_CAPTION, "running"), (2, second_page_title, "waiting")]:
+            send(dict(kind="status", id=key, title=title, state=status, busy=True, fiveHour=64, weekly=32,
+                      quotaAt=int(time.time() * 1000)))
+            assert replies.get(timeout=4) == f"arm {key} 1"
+        panel = open_panel(helper, tray)
+        panel_click(panel, 224, -31)
+        wait_for(lambda: not visible(hwnd) and not visible(other) and not visible(panel), "panel hides both windows")
+        panel = open_panel(helper, tray)
+        panel_click(panel, 80, 154)
+        wait_for(lambda: visible(other) and not visible(hwnd), "first task restores only the waiting window")
+        panel = open_panel(helper, tray)
+        search = panel_button(panel, 90, 73)
+        panel_click(panel, 90, 73)
+        editor = wait_for(lambda: (b := panel_button(panel, 90, 73)) and b != search and b, "search editor")
+        for letter in "fixture":
+            assert post(editor, 0x102, ord(letter), 0)
+        assert post(editor, 0x100, 0x0D, 0)
+        wait_for(lambda: visible(hwnd) and not visible(panel), "search and Enter restore the matching window")
+        panel = open_panel(helper, tray)
+        panel_click(panel, 224, -31)
+        wait_for(lambda: not visible(hwnd) and not visible(other), "panel hides both after search")
+        panel = open_panel(helper, tray)
+        panel_click(panel, 62, -31)
+        assert replies.get(timeout=4) == "off"
+        panel_click(panel, 62, -31)
+        assert replies.get(timeout=4) == "on"
+        panel_click(panel, 329, -31)
+        wait_for(lambda: visible(hwnd) and visible(other) and not visible(panel), "panel restores all")
+        panel = open_panel(helper, tray)
+        panel_click(panel, 330, 112)
+        time.sleep(.2)
+        panel_click(panel, 366, 154)
+        wait_for(lambda: visible(hwnd) != visible(other), "one row hide button")
+        panel_click(panel, 366, 28)
+        wait_for(lambda: not visible(panel), "close panel for exit menu")
+        menu = wait_for(lambda: popup_for(helper), "exit menu")
+        assert post(menu, 0x100, 0x23, 0) and post(menu, 0x100, 0x0D, 0)
+        assert helper.wait(timeout=7) == 0
+        assert visible(hwnd) and visible(other)
+        print("PASS panel task priority, search, single-window hide, hide/restore all, bridge switch and exit with recovery", flush=True)
 
         helper, tray, replies, send = start_bridge("--lightweight")
         assert replies.get(timeout=4) == "off"

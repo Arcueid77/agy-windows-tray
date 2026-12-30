@@ -27,6 +27,10 @@ namespace AgyWindowsTray
         [DataMember] internal int unread { get; set; }
         [DataMember] internal bool busy { get; set; }
         [DataMember] internal bool changed { get; set; }
+        [DataMember] internal int? fiveHour { get; set; }
+        [DataMember] internal int? weekly { get; set; }
+        [DataMember] internal long quotaAt { get; set; }
+        [DataMember] internal string theme { get; set; }
 
         internal Activity Status
         {
@@ -98,7 +102,8 @@ namespace AgyWindowsTray
     {
         internal WindowIdentity Window;
         internal Report Report;
-        internal long Updated;
+        internal long Updated, StateSince;
+        internal bool JustFinished;
         internal bool Fresh { get { return Stopwatch.GetTimestamp() - Updated < Stopwatch.Frequency * 9; } }
     }
 
@@ -191,7 +196,15 @@ namespace AgyWindowsTray
             if (target == null || !Windows.Same(target)) { Remove(next.id); return null; }
             var owner = For(target);
             if (owner != null && owner.Report.id != next.id) { Remove(next.id); return null; }
-            var page = new Page { Window = target, Report = next, Updated = Stopwatch.GetTimestamp() };
+            long now = Stopwatch.GetTimestamp();
+            bool samePage = previous != null && previous.Window.Matches(target) && !next.changed;
+            bool sameState = samePage && previous.Report.Status == next.Status;
+            var page = new Page {
+                Window = target, Report = next, Updated = now,
+                StateSince = sameState ? previous.StateSince : now,
+                JustFinished = samePage && (next.Status == Activity.Idle || next.Status == Activity.Unread) &&
+                    (previous.Report.Status == Activity.Running || (sameState && previous.JustFinished))
+            };
             pages[next.id] = page;
             return page;
         }

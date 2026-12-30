@@ -72,6 +72,8 @@ namespace AgyWindowsTray
 
             var unused = dispatcher.Handle;
             window = new TrayWindow(appIcon != null ? appIcon.Handle : SystemIcons.Application.Handle, Restore, Popup, ExitThread);
+            window.SingleClick = OnSingleClick;
+            window.DoubleClick = delegate { DismissPanel(); RestoreWindows(null); };
             window.NotificationClick = delegate { if (notification != null) SelectWindow(notification); };
             window.Resume = delegate { events.Dirty = true; Resume(); };
             recovery.RequestRestore(null);
@@ -98,6 +100,7 @@ namespace AgyWindowsTray
 
         private void Resume()
         {
+            DismissPanel();
             RemoveHooks();
             pages.Clear();
             if (bridgeActive) bridge.Send("reconnect");
@@ -111,6 +114,7 @@ namespace AgyWindowsTray
             long now = time.ElapsedMilliseconds;
             if (!window.EnsureRegistered())
             {
+                DismissPanel();
                 if (bridgeActive) SetBridge(false);
                 RemoveHooks();
                 monitor.Reset();
@@ -124,6 +128,7 @@ namespace AgyWindowsTray
             }
             if (window.RegistrationChanged)
             {
+                DismissPanel();
                 window.RegistrationChanged = false;
                 monitor.Reset();
                 ApplyOptions();
@@ -155,6 +160,7 @@ namespace AgyWindowsTray
             {
                 pages.Expire();
                 UpdateIcon();
+                RefreshPanel();
                 nextIcon = now + 1000;
             }
         }
@@ -234,6 +240,7 @@ namespace AgyWindowsTray
 
         private void Restore()
         {
+            DismissPanel();
             RestoreWindows(options.RestoreRecent ? recovery.Hidden.LastOrDefault() : null);
         }
 
@@ -297,6 +304,7 @@ namespace AgyWindowsTray
                 events.Dispose();
                 if (bridge != null) bridge.Dispose();
                 timer.Dispose();
+                if (panel != null) panel.Dispose();
                 menu.Dispose();
                 window.Dispose();
                 if (appIcon != null) appIcon.Dispose();
